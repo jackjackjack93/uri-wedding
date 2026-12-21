@@ -4,12 +4,15 @@
 <meta charset="utf-8">
 <title>우리웨딩</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex,nofollow">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0b0b0b" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="우리웨딩">
 <link rel="manifest" href="manifest.webmanifest">
+<script>/* 아이폰 홈 화면 앱은 사파리와 저장 공간이 달라서, 지금 주소(비밀 코드 포함)가 그대로 추가되게 한다. */
+if (/iPhone|iPad|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) document.querySelector('link[rel=manifest]').remove();</script>
 <link rel="icon" href="favicon.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@200;400;500&family=Noto+Sans+KR:wght@200;400;500&display=swap">

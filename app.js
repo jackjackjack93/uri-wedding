@@ -18,13 +18,13 @@ const newId = t => t + "-" + Date.now().toString(36) + Math.random().toString(36
 
 /* ---------- 저장: 이 기기 또는 Firebase ---------- */
 const KEY = "uri-wedding-items";
-let items = {}, cloud = null, state = "local"; // local | login | loading | cloud | error
+let items = {}, cloud = null, state = "local"; // local | nokey | loading | cloud | error
 let cloudReady = false, cloudError = "";
 const readLocal = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
 const writeLocal = () => { try { localStorage.setItem(KEY, JSON.stringify(items)); } catch { toast("이 기기에 저장하지 못했습니다. 저장 공간을 확인해 주세요."); } };
 const list = t => Object.values(items).filter(x => x.type === t).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
 const settings = () => items.settings || {};
-const cloudFail = e => toast(e && e.code === "permission-denied" ? "저장 권한이 없습니다. 로그인 계정을 확인해 주세요." : "저장하지 못했습니다. 다시 시도해 주세요.");
+const cloudFail = e => toast(e && e.code === "permission-denied" ? "저장 권한이 없습니다. 우리 둘 링크로 다시 열어 주세요." : "저장하지 못했습니다. 다시 시도해 주세요.");
 function put(id, patch) {
   const p = { ...patch, id, updatedAt: Date.now() };
   if (cloud) { cloud.set(id, p).catch(cloudFail); return; }
@@ -35,26 +35,31 @@ function del(id) {
   if (cloud) cloud.del(id).catch(cloudFail); else { delete items[id]; writeLocal(); render(); }
   toast("삭제했습니다.", "되돌리기", () => put(id, old));
 }
+/* 로그인 대신 두 사람만 아는 링크(?k=비밀 코드)로 연다. 코드는 공개 저장소에 넣지 않는다. */
+const ROOM = "uri-wedding-room";
+const okKey = k => /^[a-f0-9]{40}$/.test(k || "") ? k : "";
+function findKey() {
+  const k = okKey(new URLSearchParams(location.search).get("k"));
+  try { if (k) localStorage.setItem(ROOM, k); return k || okKey(localStorage.getItem(ROOM)); } catch { return k; }
+}
 async function startCloud(cfg) {
+  const key = findKey();
+  if (!key) { state = "nokey"; return render(); }
   state = "loading"; render();
   try {
     const v = "https://www.gstatic.com/firebasejs/11.1.0/firebase-";
-    const [A, U, F] = await Promise.all([import(v + "app.js"), import(v + "auth.js"), import(v + "firestore.js")]);
-    const app = A.initializeApp(cfg), auth = U.getAuth(app);
-    const db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) });
-    let stop = null;
-    window.signIn = (e, p) => U.signInWithEmailAndPassword(auth, e, p);
-    window.signOutNow = () => U.signOut(auth);
-    U.onAuthStateChanged(auth, u => {
-      if (stop) { stop(); stop = null; }
-      items = {}; cloud = null; cloudReady = false; cloudError = "";
-      if (!u) { state = "login"; return render(); }
-      state = "loading"; render();
-      cloud = { set: (id, p) => F.setDoc(F.doc(db, "items", id), p, { merge: true }), del: id => F.deleteDoc(F.doc(db, "items", id)) };
-      stop = F.onSnapshot(F.collection(db, "items"), { includeMetadataChanges: true }, s => {
-        items = {}; s.forEach(d => { items[d.id] = d.data(); });
-        cloudReady = !s.metadata.fromCache; state = "cloud"; render();
-      }, e => { cloud = null; state = "error"; cloudError = e.code === "permission-denied" ? "이 계정에는 기록을 볼 권한이 없습니다. Firestore 규칙의 사용자 ID를 확인해 주세요." : "기록을 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요."; render(); });
+    const [A, F] = await Promise.all([import(v + "app.js"), import(v + "firestore.js")]);
+    const db = F.initializeFirestore(A.initializeApp(cfg), { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) });
+    const at = id => F.doc(db, "rooms", key, "items", id);
+    cloud = { set: (id, p) => F.setDoc(at(id), p, { merge: true }), del: id => F.deleteDoc(at(id)) };
+    F.onSnapshot(F.collection(db, "rooms", key, "items"), { includeMetadataChanges: true }, s => {
+      items = {}; s.forEach(d => { items[d.id] = d.data(); });
+      cloudReady = !s.metadata.fromCache; state = "cloud"; render();
+    }, e => {
+      cloud = null; state = "error";
+      if (e.code === "permission-denied") { try { localStorage.removeItem(ROOM); } catch {} state = "nokey"; cloudError = "링크가 맞지 않습니다. 링크 전체를 다시 확인해 주세요."; }
+      else cloudError = "기록을 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.";
+      render();
     });
   } catch { state = "error"; cloudError = "공유 저장소에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 열어 주세요."; render(); }
 }
@@ -201,7 +206,7 @@ const V = {
     <section><h2>직접 만든 분류</h2>${cl.length ? `<ul class="rows">${cl.map(c => `<li class="row"><span class="grow"><b>${esc(c.name)}</b><span class="sub">${G[c.group]}</span></span><button class="lnk" style="margin-block:-6px" data-do="del" data-id="${esc(c.id)}">삭제</button></li>`).join("")}</ul>` : '<p class="sub">아직 없습니다.</p>'}
     <form id="catform" style="padding:14px 0 0"><label>추가할 곳<select id="cat-group">${optHtml(Object.entries(G), "cost")}</select></label><label>분류 이름<input id="cat-name" maxlength="20" placeholder="예: 부모님 선물"></label><button class="btn">분류 추가</button></form></section>
     <section><h2>저장과 공유</h2><p>${state === "cloud" ? "두 사람의 기록이 실시간으로 공유되고 있습니다." : "지금은 이 기기에만 저장됩니다. 두 사람이 같은 기록을 보려면 공유 저장소를 연결해야 합니다."}</p>
-    <div class="btns">${state === "cloud" && cloudReady && !Object.keys(items).length && Object.keys(readLocal()).length ? '<button class="btn main" data-do="upload">이 기기의 기록 올리기</button>' : ""}<button class="btn" data-do="export">백업 파일 받기</button><label class="btn" style="display:inline-flex;color:inherit;font-size:16px;cursor:pointer">백업 파일 불러오기<input id="import" type="file" accept="application/json,.json" style="position:absolute;opacity:0;width:1px;min-height:0;height:1px;padding:0"></label>${state === "cloud" ? '<button class="btn" data-do="logout">로그아웃</button>' : ""}</div></section>`;
+    <div class="btns">${state === "cloud" && cloudReady && !Object.keys(items).length && Object.keys(readLocal()).length ? '<button class="btn main" data-do="upload">이 기기의 기록 올리기</button>' : ""}<button class="btn" data-do="export">백업 파일 받기</button><label class="btn" style="display:inline-flex;color:inherit;font-size:16px;cursor:pointer">백업 파일 불러오기<input id="import" type="file" accept="application/json,.json" style="position:absolute;opacity:0;width:1px;min-height:0;height:1px;padding:0"></label></div></section>`;
   },
   venue(v) {
     const q = quote(v), A = asks(v), url = safeUrl(v.link), D = r => r.filter(x => has(x[1])).map(([k, x]) => `<div><dt>${k}</dt><dd>${esc(x)}</dd></div>`).join("");
@@ -220,8 +225,8 @@ let lastRoute = null;
 function render() {
   const r = decodeURIComponent(location.hash.slice(1)) || "home", v = items[r], el = $("#view"), locked = state !== "local" && state !== "cloud";
   $("header nav").hidden = $("#tabs").hidden = locked;
-  if (state === "login") { if (!$("#login")) el.innerHTML = `<div class="cover"><img src="cover.jpg" alt=""></div><h1>우리웨딩</h1><form id="login" style="padding:14px 0"><label>이메일<input id="login-id" type="email" autocomplete="username"></label><label>비밀번호<input id="login-pw" type="password" autocomplete="current-password"></label><p class="err" role="alert"></p><button class="btn main">로그인</button></form>`; return; }
-  if (locked) { el.innerHTML = `<h1>${state === "error" ? "연결하지 못했습니다" : "불러오는 중"}</h1><p>${esc(cloudError)}</p>${state === "error" && window.signOutNow ? '<div class="btns"><button class="btn" data-do="logout">로그아웃</button></div>' : ""}`; return; }
+  if (state === "nokey") { if (!$("#keyform")) el.innerHTML = `<div class="cover"><img src="cover.jpg" alt=""></div><h1>우리웨딩</h1><p>두 사람이 쓰는 링크로 열어 주세요. 링크를 복사해 아래에 붙여 넣어도 됩니다.</p><form id="keyform" style="padding:14px 0"><label>우리 둘 링크<input id="key" autocomplete="off" autocapitalize="off" spellcheck="false"></label><p class="err" role="alert">${esc(cloudError)}</p><button class="btn main">열기</button></form>`; return; }
+  if (locked) { el.innerHTML = `<h1>${state === "error" ? "연결하지 못했습니다" : "불러오는 중"}</h1><p>${esc(cloudError)}</p>`; return; }
   const page = v && v.type === "venue" ? "venues" : V[r] && r !== "venue" ? r : "home";
   const focus = el.contains(document.activeElement) && document.activeElement.id; const keep = ["cat-name", "cat-group"].map(i => [i, $("#" + i)?.value]);
   el.innerHTML = v && v.type === "venue" ? V.venue(v) : V[page]();
@@ -242,7 +247,6 @@ document.addEventListener("click", e => {
   if (act === "toggle") put(id, { done: !items[id].done });
   if (act === "x-add") { $("#xs").insertAdjacentHTML("beforeend", xRow()); $("#xs").lastElementChild.querySelector("input").focus(); }
   if (act === "x-del") b.closest(".xrow").remove();
-  if (act === "logout") window.signOutNow?.();
   if (act === "upload") { for (const x of Object.values(readLocal())) put(x.id, x); toast("이 기기의 기록을 올렸습니다."); }
   if (act === "export") { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(Object.values(items), null, 1)], { type: "application/json" })); a.download = `우리웨딩-백업-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
 });
@@ -260,7 +264,7 @@ document.addEventListener("change", async e => {
 });
 document.addEventListener("submit", async e => {
   if (e.target.id === "catform") { e.preventDefault(); const g = $("#cat-group").value, n = $("#cat-name").value.trim(); if (!n) return toast("분류 이름을 적어 주세요."); if (cats(g).includes(n)) return toast("이미 있는 분류입니다."); $("#cat-name").value = ""; addCat(g, n); toast("분류를 추가했습니다."); }
-  if (e.target.id === "login") { e.preventDefault(); const er = e.target.querySelector(".err"); er.textContent = ""; try { await window.signIn($("#login-id").value.trim(), $("#login-pw").value); } catch (x) { er.textContent = x.code === "auth/network-request-failed" ? "인터넷 연결을 확인해 주세요." : "이메일 또는 비밀번호가 맞지 않습니다."; } }
+  if (e.target.id === "keyform") { e.preventDefault(); const k = ($("#key").value.match(/[a-f0-9]{40}/) || [])[0]; if (!k) { e.target.querySelector(".err").textContent = "링크 전체를 붙여 넣어 주세요."; return; } location.replace(location.pathname + "?k=" + k); }
 });
 addEventListener("hashchange", () => { if ($("#dlg").open) $("#dlg").close(); render(); });
 addEventListener("storage", e => { if (e.key === KEY && !cloud && state === "local") { items = readLocal(); render(); } });
