@@ -6,8 +6,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex,nofollow">
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0b0b0b" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#d3edfb">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="우리웨딩">
 <link rel="manifest" href="manifest.webmanifest">
@@ -15,12 +14,13 @@
 if (/iPhone|iPad|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) document.querySelector('link[rel=manifest]').remove();</script>
 <link rel="icon" href="favicon.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@200;400;500&family=Noto+Sans+KR:wght@200;400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><a class="logo" href="#home">우리웨딩</a><nav><a href="#settings">설정</a><button id="add" type="button">추가</button></nav></header>
+<header></header>
 <main id="view" tabindex="-1"></main>
+<button id="add" type="button" aria-label="추가" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
 <nav id="tabs" aria-label="메뉴"></nav>
 <dialog id="dlg" aria-labelledby="dlg-title"></dialog>
 <div id="toast" role="status"></div>
