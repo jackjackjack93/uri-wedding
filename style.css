@@ -82,7 +82,7 @@ select{background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),
 .xrow{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding-bottom:12px}
 .act{position:sticky;bottom:0;background:var(--card);display:flex;gap:8px;padding:12px 0 calc(16px + env(safe-area-inset-bottom))}.act .main{flex:1}
 .err{color:var(--alert);font-size:14px}.err:empty{display:none}
-.pick{display:grid;gap:18px;padding:12px 20px calc(20px + env(safe-area-inset-bottom))}.pg{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.pg button{display:grid;justify-items:center;gap:8px;font-size:14px;padding:6px 0;text-align:center}.pg .ci{width:60px;height:60px;border-radius:8px}
+.pick{display:grid;gap:18px;padding:12px 20px calc(20px + env(safe-area-inset-bottom))}.pg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.pg button{display:grid;justify-items:center;gap:8px;font-size:14px;padding:6px 0;text-align:center}.pg .ci{width:60px;height:60px;border-radius:8px}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(84px + env(safe-area-inset-bottom));max-width:528px;margin:auto;z-index:3;background:var(--fg);color:#fff;border-radius:8px;padding:14px 18px;display:none;justify-content:space-between;gap:12px}
 #toast.on{display:flex;animation:in .2s ease-out}#toast button{color:#a9d6ff;font-weight:700;flex:none}
 @media(min-width:700px){dialog{margin:auto;border-radius:8px}}
@@ -109,6 +109,9 @@ main{gap:16px}.card{box-shadow:var(--sh)}.pad{padding:18px;display:block;text-de
 .eqs{margin-top:12px}.eq{display:grid;grid-template-columns:auto 1fr auto;gap:2px 10px;align-items:center;width:100%;min-height:48px;padding:11px 0;border-top:1px solid var(--line)}.eq .f{grid-column:2/4;color:var(--mute);font-size:14px}
 .tot{display:flex;justify-content:space-between;align-items:baseline;gap:10px;border-top:2px solid var(--fg);padding-top:12px;margin-bottom:6px}
 
+.ph{width:148px;height:148px;border-radius:var(--r);object-fit:cover;flex:none;display:block}.vcard .ph{width:76px;height:76px}.phf{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.phf .ph{width:76px;height:76px}.phf .btn{color:var(--fg)}.phf .file{display:inline-flex}.phf .file:focus-within{outline:2px solid var(--blue)}.pre{white-space:pre-line}.vcard button.pad{width:100%}
+.btn:disabled{opacity:.5}
+
 /* 비용 계산 */
 .calc{display:grid;gap:16px;align-items:start}
 .chips button{border-radius:8px;background:rgba(255,255,255,.65);color:var(--deep)}main[data-page=calc] .chips [aria-pressed=true]{background:#fff;font-weight:700;color:var(--blue);box-shadow:inset 0 0 0 2px var(--blue)}
@@ -133,7 +136,7 @@ main[data-page=calc]{padding-bottom:calc(90px + env(safe-area-inset-bottom))}.si
  body:not(.locked){padding-left:88px}header,main{padding-inline:28px;max-width:1240px}header{padding-top:14px;min-height:76px}h1{font-size:28px;padding-left:0}.sub-h h1{font-size:24px}.sub-h{padding-left:16px}
  #tabs{inset:0 auto 0 0;width:88px;flex-direction:column;justify-content:flex-start;gap:6px;padding:20px 8px;box-shadow:2px 0 18px rgba(58,92,150,.10)}#tabs a{flex:none;max-width:none;min-height:64px;border-radius:8px}
  #tabs .brand{display:block;margin:0 auto 14px}.brand img{display:block;width:52px;height:52px;border-radius:50%;object-fit:cover;object-position:52% 32%}.brand b{display:none}
- main{gap:20px;padding-bottom:110px}main[data-page=home],main[data-page=schedule],main[data-page=money]{grid-template-columns:1fr 1fr;align-items:start}main[data-page=home] .wed,main[data-page=home] .wide,main[data-page=money] .sum{grid-column:1/-1}
+ main{gap:20px;padding-bottom:110px}main[data-page=home],main[data-page=schedule],main[data-page=sdm],main[data-page=money]{grid-template-columns:1fr 1fr;align-items:start}main[data-page=home] .wed,main[data-page=home] .wide,main[data-page=sdm]>.wide,main[data-page=sdm]>.chips,main[data-page=money] .sum{grid-column:1/-1}
  main[data-page=schedule]>:first-child{grid-row:1/span 6}.vlist{grid-template-columns:1fr 1fr;gap:20px}main[data-page=one],main[data-page=todo]{max-width:820px}
  .chips{margin-inline:0;padding-inline:2px}.chips.in{margin-inline:0;padding-inline:0}main[data-page=calc]{padding-bottom:40px}.foot{position:static}.dots button{height:40px}.askc{min-height:580px}.askc .art{width:168px;height:128px}
  #add{right:28px;bottom:28px}#toast{left:116px;bottom:28px}
@@ -147,3 +150,6 @@ main[data-page=calc]{padding-bottom:calc(90px + env(safe-area-inset-bottom))}.si
  main[data-page=schedule]{grid-template-columns:1.3fr 1fr}.calc{grid-template-columns:minmax(0,1.1fr) minmax(320px,.9fr);gap:24px}.side.mid{display:block}.side{position:sticky;top:110px}#toast{left:250px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+/* 접수한 식장 카드가 하나 더 나올 때 빈칸이 생기지 않게 한다. */
+@media(min-width:700px) and (max-width:999px){main[data-page=home]>.hero+.hero+.card:not(.hero){grid-column:1/-1}}
+@media(min-width:1000px){main[data-page=home]>.hero+.hero~.fl{grid-column:1/-1}}
