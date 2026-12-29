@@ -164,3 +164,9 @@ main[data-page=calc]{padding-bottom:calc(90px + env(safe-area-inset-bottom))}.si
 @media(max-width:699px){#tabs{padding-inline:2px}.four{grid-template-columns:1fr 1fr}}
 @media(min-width:700px){main[data-page=guests]{grid-template-columns:1fr 1fr;align-items:start}main[data-page=guests]>.wide{grid-column:1/-1}.gtool .btn{flex:none;padding:0 18px}.gcols{columns:2;column-gap:20px}.gcard{margin-bottom:20px;scroll-margin-top:100px}}
 @media(min-width:1000px){.gcols{columns:3}}
+
+/* 상담 질문: 질문, 알아 둘 점, 들은 답 순서로 쌓는다. */
+.qa{padding:14px 0}.qh{display:flex;align-items:center;gap:6px}.qh>b{flex:1;font-size:16px;line-height:1.4}.qb{padding-left:34px;display:grid;gap:8px;margin-top:4px}.qb textarea{min-height:46px;padding:11px 12px;resize:none;overflow:hidden}
+.ans{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;min-height:46px;padding:10px 12px;border-radius:8px;background:var(--pale);font-size:16px}.ans svg{width:18px;height:18px;color:var(--deep)}
+.check[data-on=true]::before{border-color:var(--blue);background:var(--blue) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 12.500 4 4 8-9'/%3E%3C/svg%3E") center/18px no-repeat}.check[data-on=false]::before{border-style:dashed}
+.chips a{flex:none;min-height:44px;padding:0 16px;border-radius:8px;background:rgba(255,255,255,.65);color:var(--deep);font-size:15px;display:inline-flex;align-items:center;text-decoration:none}.chips a[aria-current]{background:#fff;font-weight:700;color:var(--blue);box-shadow:inset 0 0 0 2px var(--blue)}

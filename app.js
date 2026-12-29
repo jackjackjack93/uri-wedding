@@ -125,8 +125,87 @@ function quote(v) {
   let left = 100; pos.forEach(l => { l.x = l.a / ps * 100; l.p = Math.floor(l.x); left -= l.p; }); [...pos].sort((a, b) => (b.x - b.p) - (a.x - a.p)).slice(0, left).forEach(l => l.p++);
   return { L, total, pos, miss };
 }
-const ASK = [["rent", "대관료는 얼마이고, 날짜와 시간대에 따라 얼마나 달라지나요?"], ["deco", "연출료와 꽃장식은 대관료에 포함인가요, 별도인가요?"], ["meal", "식대는 1인당 얼마이고, 소인 요금은 얼마인가요?"], ["drink", "음료와 주류는 식대에 포함인가요? 별도라면 1인당 얼마인가요?"], ["guarantee", "최소 보증인원은 몇 명이고, 언제까지 바꿀 수 있나요?"], ["vat", "부가세와 봉사료가 포함된 금액인가요?"], ["parking", "주차는 몇 대까지 되고, 혼주와 대절버스 자리는 따로 있나요?"], ["parkingFee", "하객 무료 주차는 몇 시간이고, 초과 요금은 얼마인가요?"], ["deposit", "계약금은 얼마이고, 취소하면 언제까지 얼마를 돌려받나요?"], ["openDates", "원하는 시기에 남은 날짜와 시간은 언제인가요?"]];
-const asks = v => ASK.filter(([k]) => !has(v[k]) || v[k] === "확인 전");
+/* 상담 질문: [열쇠, 질문, 알아 둘 점, 식장 양식의 칸]. 칸이 있으면 답을 그 칸에 적어 비용 계산과 이어지고, 없으면 식장 기록의 q_열쇠에 답, k_열쇠에 물어봤는지를 저장한다. */
+const ASKS = [
+  ["금액과 날짜", [
+    ["rent", "대관료는 얼마이고, 날짜와 시간대에 따라 얼마나 달라지나요?", "", "rent"], ["meal", "식대는 1인당 얼마인가요?", "", "meal"], ["guarantee", "최소 보증인원은 몇 명인가요?", "", "guarantee"], ["deco", "연출료와 꽃장식은 대관료에 포함인가요, 별도인가요?", "", "deco"], ["deposit", "계약금은 얼마인가요?", "표준약관에서는 예식비용의 10%를 넘지 않게 정해 두었어요.", "deposit"], ["openDates", "원하는 시기에 남은 날짜와 시간은 언제인가요?", "", "openDates"]]],
+  ["계약과 결제", [
+    ["c1", "계약금과 잔금은 각각 언제까지 내나요?", "표준약관의 잔금 시점은 예식이 끝난 직후예요. 먼저 내야 하는 곳이면 자금 일정을 맞춰 두세요."],
+    ["c2", "계약금은 언제까지 전액 돌려받을 수 있나요?", "소비자분쟁해결기준으로는 계약하고 15일 안에 철회하면 전액 돌려받아요. 식장 약관이 다를 수 있으니 계약서에 적어 달라고 하세요."],
+    ["c3", "취소하거나 날짜를 바꾸면 위약금이 얼마인가요?", "우리 사정으로 취소할 때의 기준은 이래요. 150일 전까지 계약금 환급, 60일 전까지 총비용의 10%, 30일 전까지 20%, 29~10일 전 40%, 9~1일 전 50%, 당일 70%. 계약서가 이보다 불리한지 비교하세요."],
+    ["c4", "날짜나 인원을 바꾸면 추가 비용이 있나요?", "몇 번까지 바꿀 수 있는지, 성수기로 옮기면 얼마가 더 드는지도 물어보세요."],
+    ["c5", "식장 사정으로 취소되거나 바뀌면 어떻게 보상하나요?", "기준으로는 29일 전부터 당일까지는 계약금 환급에 총비용의 70% 배상이에요. 계약서에도 있는지 보세요."],
+    ["c6", "천재지변이나 감염병이 생기면 어떻게 되나요?", "1급 감염병이어도 늘 위약금이 없는 건 아니에요. 시설 폐쇄처럼 예식을 못 하게 되면 전액 환급, 인원 제한이나 권고 단계면 위약금 감경이 기준이에요."],
+    ["c7", "현금으로 내면 할인이 있나요?", "할인을 받더라도 현금영수증은 꼭 챙기세요."],
+    ["c8", "상담에서 들은 내용을 계약서에 적어 주나요?", "할인과 서비스는 말로만 들으면 나중에 확인할 방법이 없어요."]]],
+  ["비용", [
+    ["vat", "식대에 부가세가 포함됐나요?", "7만원 식대도 부가세가 별도면 7만 7천원이 돼요.", "vat"],
+    ["b2", "봉사료도 포함된 금액인가요?", "부가세와 따로 붙는 곳이 있으니 마지막에 내는 금액으로 비교하세요."],
+    ["drink", "음료와 주류는 식대에 포함인가요?", "맥주, 소주, 탄산음료 중 어디까지인지, 마신 만큼 내는지 인원수로 내는지도 확인하세요.", "drink"],
+    ["b4", "인원이 늘면 1인당 얼마를 더 내나요?", "처음 계약한 식대보다 비싸게 받는 곳도 있어요."],
+    ["b5", "메뉴를 올리면 1인당 얼마가 더 드나요?", "보증인원 전체에 곱해져요. 300명이면 5천원만 올려도 150만원이에요."],
+    ["b6", "견적에 없는 추가 비용은 무엇인가요?", "케이크 커팅이나 부케 보관처럼 작은 항목까지 전체 목록을 받아 두세요."]]],
+  ["보증인원과 식사", [
+    ["g1", "보증인원은 언제까지 확정하나요?", "보통 예식 3~4주 전이에요. 늦게까지 바꿀 수 있을수록 유리해요."],
+    ["g2", "보증인원을 줄일 수 있나요? 몇 명까지 되나요?", "하객이 예상보다 적을 때 손해가 여기서 갈려요."],
+    ["g3", "계약서에 적힌 보증인원이 기준인가요?", "상담에서 들은 숫자와 계약서 숫자가 같은지 보세요."],
+    ["g4", "보증인원을 넘긴 하객도 식대가 같나요?", "넘긴 인원의 단가도 계약서에 적어 두면 안전해요."],
+    ["g5", "안 온 하객 몫은 환불이나 다른 것으로 받을 수 있나요?", "답례품이나 도시락으로 바꿔 주는 곳이 있는지 물어보세요."],
+    ["g6", "실제 식사 인원은 어떻게 세나요?", "식권으로 세는지 입장할 때 세는지에 따라 청구 인원이 달라져요."],
+    ["g7", "보증인원보다 적게 오면 음식을 포장해 주나요?", "포장해 주는 메뉴와 양도 함께 확인하세요."],
+    ["g8", "식사 시간에 제한이 있나요?", "다음 예식 때문에 일찍 마감하면 하객이 급하게 먹게 돼요."],
+    ["g9", "음식은 계속 채워 주나요?", "인기 메뉴도 끝까지 나오는지 물어보세요."]]],
+  ["소인과 특별식", [
+    ["k1", "소인은 몇 살까지인가요?", "식장마다 기준이 달라요. 기준 나이가 낮으면 어른 식대를 내는 아이가 늘어요."],
+    ["k2", "소인 요금은 얼마이고, 보증인원에 들어가나요?", "보증인원에 들어가면 채워야 할 인원이 줄어요."],
+    ["k3", "영유아도 식대를 내나요?", "아기까지 인원에 넣는 곳이 있으니 무료 나이를 확인하세요."],
+    ["k4", "알레르기나 채식 식사를 준비해 주나요?", "해당하는 하객이 있으면 언제까지 알려야 하는지도 물어보세요."]]],
+  ["시식과 메뉴", [
+    ["m1", "시식은 무료인가요? 몇 명까지 되나요?", "두 명까지만 되는 곳이 있어서 부모님과 함께 가려면 미리 확인해야 해요."],
+    ["m2", "시식 메뉴와 예식 날 메뉴가 같나요?", "다르다면 무엇이 빠지는지 물어보세요."],
+    ["m3", "메뉴를 바꾸거나 뺄 수 있나요?", "가족이 못 먹는 음식이 있을 때 필요해요."],
+    ["m4", "계절에 따라 메뉴가 바뀌나요?", "예식하는 계절에 나오는 메뉴로 확인하세요."]]],
+  ["대관 범위", [
+    ["r1", "대관료에 들어 있는 항목은 모두 무엇인가요?", "사회자, 음향, 조명, 폐백실, 피로연장이 들어 있는지 하나씩 확인하세요."],
+    ["r2", "꼭 써야 하는 옵션이 있나요?", "표준약관은 드레스, 화장, 촬영 같은 서비스를 예식장 이용 조건으로 걸지 못하게 해요."],
+    ["r3", "안 쓰는 옵션은 금액에서 빼 주나요?", "폐백실처럼 쓰지 않을 항목부터 말해 보세요."],
+    ["r4", "대관 시간을 넘기면 얼마를 더 내나요?", "30분 단위인지 1시간 단위인지도 확인하세요."]]],
+  ["예식 진행", [
+    ["p1", "예식 시간은 정확히 몇 분인가요?", "보통 50~60분이에요. 앞뒤 예식과 간격이 짧으면 준비와 촬영이 빠듯해요."],
+    ["p2", "앞뒤 예식 하객과 동선이 겹치나요?", "로비와 식당에서 섞이는지, 가능하면 예식이 있는 날 직접 보세요."],
+    ["p3", "앞 예식이 늦어져 우리 예식이 밀리면 어떻게 하나요?", "추가 비용이 붙는지, 늦어진 만큼 보상이 있는지 물어보세요."],
+    ["p4", "신부대기실은 우리만 쓰나요?", "몇 시부터 몇 시까지 쓸 수 있는지도 확인하세요."],
+    ["p5", "신랑신부 전용 화장실이 있나요?", "드레스를 입고 움직이는 거리를 직접 걸어 보세요."],
+    ["p6", "리허설을 할 수 있나요? 비용이 있나요?", "당일에 하는지 다른 날에 하는지에 따라 비용이 다를 수 있어요."]]],
+  ["연출과 꽃", [
+    ["d1", "기본 꽃장식은 어디까지 포함인가요?", "포함이라도 양이 적을 수 있으니 실제 예식 사진으로 확인하세요."],
+    ["d2", "생화와 조화는 각각 얼마나 쓰나요?", "생화로 바꿀 때 드는 비용도 함께 물어보세요."],
+    ["d3", "버진로드와 포토테이블 꽃도 포함인가요?", "사진에 많이 나오는 자리라 빠져 있으면 추가하게 되기 쉬워요."],
+    ["d4", "예식이 끝나면 꽃을 가져갈 수 있나요?", "안 되는 곳도 많아요."],
+    ["d5", "플라워샤워나 버블머신은 얼마인가요?", "포함된 횟수와 수량까지 물어보세요."]]],
+  ["촬영과 외부업체", [
+    ["o1", "외부 스냅이나 영상 업체를 부를 수 있나요?", "막는 곳이 있으니 마음에 둔 작가가 있으면 계약 전에 확인하세요."],
+    ["o2", "외부업체 반입비는 얼마인가요?", "10만~30만원 넘게 받는 곳도 있어서 예산에 넣어 두어야 해요."],
+    ["o3", "꼭 써야 하는 지정업체가 있나요?", "있다면 결과물 사진과 가격을 먼저 받아 보세요."],
+    ["o4", "지정업체를 쓰면 할인이 있나요?", "외부업체 가격에 반입비를 더한 금액과 비교하세요."],
+    ["o5", "예식이 끝나고 홀에서 더 찍을 수 있나요?", "몇 분까지 되는지, 비용이 드는지 물어보세요."],
+    ["o6", "외부업체가 들어오는 시간이나 자리에 제한이 있나요?", "들은 내용은 작가님께 미리 전해 주세요."]]],
+  ["주차와 교통", [
+    ["parking", "주차는 몇 대까지 되나요?", "같은 시간에 예식이 몇 건 있는지도 함께 봐야 해요.", "parking"],
+    ["parkingFee", "하객 무료 주차는 몇 시간인가요?", "2시간이면 식사까지 하고 나올 때 넘기 쉬워요.", "parkingFee"],
+    ["t3", "혼주 차는 종일 무료인가요?", "몇 대까지 되는지도 확인하세요."],
+    ["t4", "무료 시간을 넘기면 하객이 얼마를 내나요?", "우리가 대신 낼 수 있는지도 물어보세요."],
+    ["t5", "우리 예식 시간에 많이 붐비나요?", "낮 12시부터 2시 사이는 주차와 식당이 가장 붐벼요."],
+    ["t6", "셔틀버스나 교통 안내가 있나요?", "어르신 하객이 많으면 특히 중요해요."]]],
+  ["기타", [
+    ["e1", "식권은 어떤 방식으로 주나요?", "남은 식권을 어떻게 정산하는지도 확인하세요."],
+    ["e2", "당일에 계약하면 어떤 혜택이 있나요?", "혜택은 계약서에 적어 두고, 마음이 급해지면 하루 더 생각해도 돼요."],
+    ["e3", "화환을 받을 수 있나요?", "안 되는 곳이면 하객에게 미리 알려야 해요."],
+    ["e4", "이젤과 액자를 빌려주나요? 비용이 있나요?", "포토테이블에 놓을 수 있는 개수도 물어보세요."]]]];
+const askList = () => { const mine = list("ask"); return ASKS.map(([g, q]) => [g, [...q.map(([k, t, tip, f]) => ({ k, t, tip, f })), ...mine.filter(x => x.group === g).map(x => ({ k: x.id, t: x.name, mine: 1 }))]]); };
+const askVal = (v, q) => { const x = q.f ? v[q.f] : v["q_" + q.k]; if (!q.f || !has(x)) return x || ""; if (q.f === "vat") return x === "확인 전" ? "" : x; if (["rent", "meal", "deposit"].includes(q.f)) return won(x); if (q.f === "guarantee") return x + "명"; if (q.f === "deco") return +x ? won(x) : "대관료에 포함"; if (q.f === "drink") return +x ? "1인당 " + won(x) : "식대에 포함"; return x; };
+const askDone = (v, q) => !!askVal(v, q) || !q.f && !!v["k_" + q.k];
+const askCount = v => { const a = askList().flatMap(x => x[1]); return [a.filter(q => askDone(v, q)).length, a.length]; };
 
 /* ---------- 입력 양식 ---------- */
 const venueOpts = () => [["", "연결 안 함"], ...list("venue").map(v => [v.id, v.name])];
@@ -276,7 +355,11 @@ let draft = { id: "", p: {} }, saveT, drag = null;
 const live1 = v => draft.id === v.id ? { ...v, ...draft.p } : v;
 const inPlay = () => list("venue").filter(v => v.status !== "제외").map(live1);
 function cur() { const vs = inPlay(), v = vs.find(x => x.id === ui.cv) || vs[0]; if (v) ui.cv = v.id; return v; }
-function flush() { clearTimeout(saveT); const { id, p } = draft; if (!id) return; draft = { id: "", p: {} }; if (items[id]) { items[id] = { ...items[id], ...p }; put(id, p); } }
+/* 상담 답은 적는 동안 모았다가 손을 멈추거나 칸을 나가면 저장한다. */
+let ansT, ans = null, hold = 0;
+function saveAns() { clearTimeout(ansT); if (!ans) return; const { id, k, v } = ans; ans = null; const x = items[id]; if (!x || (x["q_" + k] || "") === v) return; put(id, { ["q_" + k]: v, ...(v ? { ["k_" + k]: true } : {}) }); }
+const grow = t => { t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; };
+function flush() { saveAns(); clearTimeout(saveT); const { id, p } = draft; if (!id) return; draft = { id: "", p: {} }; if (items[id]) { items[id] = { ...items[id], ...p }; put(id, p); } }
 function edit(p) {
   const v = cur(); if (!v) return; if (draft.id && draft.id !== v.id) flush();
   if (!("quote" in p) && (!v.quote || v.quote === "인터넷 참고가")) p.quote = "직접 계산";
@@ -311,7 +394,7 @@ function setVal(n) { const s = STEPS[ui.cs], v = cur(), h = $("#hint"); edit({ [
 
 
 /* ---------- 화면 ---------- */
-const ui = { cv: "", cs: 0, base: null, venues: "list", vtab: "talk", todo: "전체", sdm: "전체", side: "전체", month: today().slice(0, 7), day: "" };
+const ui = { cv: "", cs: 0, base: null, venues: "list", vtab: "talk", todo: "전체", sdm: "전체", side: "전체", ask: "전체", askLeft: "all", month: today().slice(0, 7), day: "" };
 const TABS = [["home", "홈", "home"], ["venues", "식장", "hall"], ["sdm", "스드메", "dress"], ["guests", "하객", "people"], ["schedule", "일정", "cal"], ["calc", "비용", "calc"], ["todo", "할 일", "check"]];
 const TYPEICON = { venue: "hall", sdm: "dress", guest: "people", event: "cal", todo: "check", cost: "wallet" };
 const empty = (msg, type, label, cat) => `<div class="empty"><p>${msg}</p><button class="btn soft" data-do="new" data-type="${type}"${cat ? ` data-cat="${esc(cat)}"` : ""}>${label}</button></div>`;
@@ -437,6 +520,16 @@ const V = {
     ${card("할 일", t.length ? rowsOf([...t.filter(x => !x.done).sort(todoSort), ...t.filter(x => x.done)], todoRow) : empty("등록한 할 일이 없어요.", "todo", "할 일 추가", n), t.length ? more("todo") : "")}
     ${card("비용", c.length ? rowsOf(c, costRow) : empty("등록한 비용이 없어요.", "cost", "비용 추가", n), c.length ? more("cost") : "")}`;
   },
+  ask(v) {
+    const vs = list("venue").filter(x => x.status !== "제외" || x.id === v.id), G = askList(), [n, all] = askCount(v), left = ui.askLeft === "left";
+    const row = q => { const x = askVal(v, q), on = askDone(v, q), id = esc(v.id), others = vs.filter(o => o.id !== v.id && askVal(o, q));
+      return `<li class="qa"><div class="qh">${q.f ? `<span class="check" role="img" aria-label="${on ? "답 있음" : "답 없음"}" data-on="${on}"></span>` : `<button class="check" role="checkbox" aria-checked="${on}" aria-label="${esc(q.t)} 확인" data-do="asked" data-id="${id}" data-k="${esc(q.k)}"></button>`}<b>${esc(q.t)}</b>${q.mine ? `<button class="lnk" data-do="del" data-id="${esc(q.k)}">삭제</button>` : ""}</div><div class="qb">${q.tip ? `<p class="sub">${q.tip}</p>` : ""}${q.f ? `<button class="ans" data-do="edit" data-type="venue" data-id="${id}" data-focus="${q.f}">${x ? `<span>${esc(x)}</span>` : '<span class="mute">식장 정보에 적기</span>'}${ic("pen")}</button>` : `<textarea rows="1" id="a-${esc(q.k)}" data-a="${esc(q.k)}" data-id="${id}" aria-label="${esc(q.t)} 답" placeholder="들은 답 적기">${esc(x)}</textarea>`}${others.map(o => `<p class="sub"><b>${esc(o.name)}</b> ${esc(askVal(o, q))}</p>`).join("")}</div></li>`; };
+    const show = G.filter(([g]) => ui.ask === "전체" || ui.ask === g).map(([g, q]) => [g, q, left ? q.filter(x => !askDone(v, x)) : q]).filter(x => x[2].length || !left);
+    return `${vs.length > 1 ? `<nav class="chips" aria-label="식장 고르기">${vs.map(o => `<a href="#ask/${esc(o.id)}"${o.id === v.id ? ' aria-current="page"' : ""}>${esc(o.name)}</a>`).join("")}</nav>` : ""}<section class="card"><div class="head"><h2>${esc(v.name)}</h2><b class="hot">${n} / ${all}</b></div><div class="bar" aria-hidden="true"><i style="width:${n / all * 100}%"></i></div></section>
+    ${seg("askLeft", [["all", "모든 질문"], ["left", `남은 질문 ${all - n}개`]], "질문 보기 방식")}<div class="chips" role="group" aria-label="질문 분류">${["전체", ...G.map(x => x[0])].map((g, i) => `<button id="aq-${i}" aria-pressed="${ui.ask === g}" data-do="ui" data-key="ask" data-val="${g}">${g}</button>`).join("")}</div>
+    ${show.map(([g, q, r]) => `<section class="card"><div class="head"><h2>${g}</h2><span class="sub">${q.filter(x => askDone(v, x)).length} / ${q.length}</span></div><ul class="rows">${r.map(row).join("")}</ul><form class="gq aq" data-g="${g}"><input id="aq-new-${ASKS.findIndex(x => x[0] === g)}" data-q maxlength="120" autocomplete="off" aria-label="${g} 질문 추가" placeholder="우리 질문 추가"><button class="btn soft">추가</button></form></section>`).join("") || card("", '<p class="sub">남은 질문이 없어요.</p>')}
+    <p class="note">취소와 환급 기준은 2025년 12월에 바뀐 <a href="https://www.korea.kr/news/policyNewsView.do?newsId=148956738" target="_blank" rel="noopener">소비자분쟁해결기준</a>과 <a href="https://www.easylaw.go.kr/CSA/template/hwp/csm/1894/2-3-2-4/parsed/content.view.html" target="_blank" rel="noopener">예식장 표준약관 안내</a>를 따랐어요. 권고 기준이라 계약서에 다르게 적혀 있으면 계약서가 먼저예요.</p>`;
+  },
   settings() {
     const s = settings(), cl = list("cat").filter(c => CATS[c.group]), G = { cost: "비용", todo: "할 일", event: "일정" };
     return card("기본 정보", `<dl>${[["예식일", s.weddingOn ? when(s.weddingOn) : "미정"], ["전체 예산", s.budget ? won(s.budget) : "미정"], ["신랑", s.groom || "미정"], ["신부", s.bride || "미정"]].map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`, '<button class="lnk" data-do="edit" data-type="settings" data-id="settings">고치기</button>')
@@ -446,9 +539,9 @@ const V = {
     <div class="btns">${state === "cloud" && cloudReady && !Object.keys(items).length && Object.keys(readLocal()).length ? '<button class="btn main" data-do="upload">이 기기의 기록 올리기</button>' : ""}<button class="btn soft" data-do="export">백업 파일 받기</button><label class="btn soft file">백업 파일 불러오기<input id="import" type="file" accept="application/json,.json"></label></div>`);
   },
   venue(v) {
-    const A = asks(v), url = safeUrl(v.link), D = r => `<dl>${r.filter(x => has(x[1])).map(([k, x]) => `<div><dt>${k}</dt><dd>${esc(x).replace(/\d{2,4}-\d{3,4}-\d{4}/g, '<span class="nw">$&</span>')}</dd></div>`).join("")}</dl>`;
+    const A = askCount(v), url = safeUrl(v.link), D = r => `<dl>${r.filter(x => has(x[1])).map(([k, x]) => `<div><dt>${k}</dt><dd>${esc(x).replace(/\d{2,4}-\d{3,4}-\d{4}/g, '<span class="nw">$&</span>')}</dd></div>`).join("")}</dl>`;
     const body = {
-      talk: () => card("상담", D([["상담 접수일", when(v.applyOn)], ["상담 예정일", when(v.consultAt) || "아직 안 잡음"], ["상담 가능", v.hours], ["전화번호", v.phone]])) + (A.length ? card(`상담 때 물어볼 것 ${A.length}개`, `<p class="sub">질문을 누르면 답을 적는 칸이 열려요. 답을 적은 질문은 목록에서 빠져요.</p><ul class="rows ask">${A.map(([k, x]) => `<li><button class="row" data-do="edit" data-type="venue" data-id="${esc(v.id)}" data-focus="${k}"><span class="grow">${x}</span>${ic("next")}</button></li>`).join("")}</ul>`) : ""),
+      talk: () => card("상담", D([["상담 접수일", when(v.applyOn)], ["상담 예정일", when(v.consultAt) || "아직 안 잡음"], ["상담 가능", v.hours], ["전화번호", v.phone]])) + `<section class="card fl"><div class="pad"><div class="head"><h2>상담 질문</h2><b class="hot">${A[0]} / ${A[1]}</b></div><p class="sub">식장에서 물어볼 질문과 알아 둘 점을 모았어요. 들은 답을 바로 적을 수 있어요.</p><div class="bar" aria-hidden="true"><i style="width:${A[0] / A[1] * 100}%"></i></div></div><a class="flush" href="#ask/${esc(v.id)}">질문 보고 답 적기</a></section>`,
       cost: () => `<section class="card fl"><div class="pad">${receipt(v)}<p class="sub">${esc(v.quote || "출처 미기재")} 기준${v.vat === "별도" ? ", 부가세 10%를 더한 금액이에요." : !v.vat || v.vat === "확인 전" ? ", 부가세 포함 여부는 확인 전이에요." : ", 부가세가 포함된 금액이에요."}</p>${D([["계약금", has(v.deposit) ? won(v.deposit) : ""], ["낸 금액", has(v.paid) ? won(v.paid) : ""]])}</div>${v.status === "제외" ? "" : `<button class="flush" data-do="calc" data-id="${esc(v.id)}" data-n="0">비용 계산하기</button>`}</section>`,
       info: () => card("주차와 위치", D([["주차", v.parking || "미확인"], ["주차 요금", v.parkingFee || "미확인"], ["주소", v.address], ["가까운 역", v.station]])) + card("예식", D([["예식 간격", v.interval || "미확인"], ["예식 시간", v.slots], ["남은 날짜", v.openDates], [esc(people()[1]) + " 점수", v.groomScore && v.groomScore + "점"], [esc(people()[2]) + " 점수", v.brideScore && v.brideScore + "점"], ["메모", v.memo]]))
     };
@@ -461,23 +554,25 @@ const V = {
 let lastRoute = null, composing = false;
 function render(force) {
   let r = "home"; try { r = decodeURIComponent(location.hash.slice(1)) || "home"; } catch {} if (r === "cat/스드메") r = "sdm";
-  const v = items[r], el = $("#view"), locked = state !== "local" && state !== "cloud", isV = v && v.type === "venue", cat = r.startsWith("cat/") ? r.slice(4) : "";
-  const page = isV ? "venues" : cat ? "home" : V[r] && !["venue", "cat"].includes(r) ? r : "home", sub = isV || cat || page === "settings" || page === "money", tab = page === "money" ? "calc" : page;
+  const v = items[r], el = $("#view"), locked = state !== "local" && state !== "cloud", isV = v && v.type === "venue", cat = r.startsWith("cat/") ? r.slice(4) : "", av = r.startsWith("ask/") && items[r.slice(4)]?.type === "venue" ? items[r.slice(4)] : null;
+  const page = isV || av ? "venues" : cat ? "home" : V[r] && !["venue", "cat", "ask"].includes(r) ? r : "home", sub = isV || av || cat || page === "settings" || page === "money", tab = page === "money" ? "calc" : page;
   // 계산기에 숫자를 적거나 눈금자를 미는 중이면 화면을 새로 그리지 않고 숫자만 바꾼다.
   if (!force && page === "calc" && lastRoute === r && !locked && cur() && $("#rc") && (drag || calcKey === shape() || el.contains(document.activeElement) && document.activeElement.matches("#num,[data-x]"))) return live();
+  // 상담 답을 적는 중에는 화면을 그대로 두고, 칸을 나간 직후에는 누른 버튼이 사라지지 않게 잠깐 기다린다.
+  if (!force && av && lastRoute === r && !locked) { if (document.activeElement?.matches("[data-a]")) return; const w = hold - Date.now(); if (w > 0) { clearTimeout(render.t); render.t = setTimeout(render, w); return; } }
   // 한글을 조합하는 중에 화면을 새로 그리면 글자가 끊긴다. 조합이 끝나면 그린다.
   if (!force && composing && lastRoute === r && document.activeElement?.matches("[data-q]")) return;
   document.body.classList.toggle("locked", locked);
   $("#tabs").hidden = locked; $("#add").hidden = locked || (sub && page !== "money") || page === "calc";
-  const title = isV ? v.name : cat || { settings: "설정", home: "우리 결혼 준비", calc: "비용 계산", money: "전체 비용", guests: "하객 명단" }[page] || TABS.find(t => t[0] === page)[1];
+  const title = av ? "상담 질문" : isV ? v.name : cat || { settings: "설정", home: "우리 결혼 준비", calc: "비용 계산", money: "전체 비용", guests: "하객 명단" }[page] || TABS.find(t => t[0] === page)[1];
   $("header").className = sub ? "sub-h" : ""; 
-  $("header").innerHTML = locked ? "<h1>우리웨딩</h1>" : `${sub ? `<a class="icb" href="#${isV ? "venues" : page === "money" ? "calc" : "home"}" aria-label="뒤로">${ic("back")}</a>` : ""}<h1>${page === "home" && !sub ? `<span class="sub">${when(today())}</span>` : ""}${esc(title)}</h1>${page === "calc" ? '<a class="btn soft" href="#money">전체 비용</a>' : ""}${sub ? "" : `<a class="icb" href="#settings" aria-label="설정">${ic("gear")}</a>`}`;
+  $("header").innerHTML = locked ? "<h1>우리웨딩</h1>" : `${sub ? `<a class="icb" href="#${av ? esc(av.id) : isV ? "venues" : page === "money" ? "calc" : "home"}" aria-label="뒤로">${ic("back")}</a>` : ""}<h1>${page === "home" && !sub ? `<span class="sub">${when(today())}</span>` : ""}${esc(title)}</h1>${page === "calc" ? '<a class="btn soft" href="#money">전체 비용</a>' : ""}${sub ? "" : `<a class="icb" href="#settings" aria-label="설정">${ic("gear")}</a>`}`;
   if (state === "nokey") { if (!$("#keyform")) el.innerHTML = `<section class="card gate"><img src="cover.jpg" alt=""><h2>우리 둘 링크로 열어 주세요</h2><p class="sub">링크를 복사해 아래에 붙여 넣어도 돼요.</p><form id="keyform"><label>우리 둘 링크<input id="key" autocomplete="off" autocapitalize="off" spellcheck="false"></label><p class="err" role="alert">${esc(cloudError)}</p><button class="btn main">열기</button></form></section>`; return; }
   if (locked) { el.innerHTML = `<section class="card gate"><img src="cover.jpg" alt=""><h2>${state === "error" ? "연결하지 못했어요" : "불러오는 중"}</h2><p class="sub">${esc(cloudError)}</p></section>`; return; }
   const moved = lastRoute !== null && lastRoute !== r, act = document.activeElement, focus = !moved && el.contains(act) && act.id, keep = ["cat-name", "cat-group"].map(i => [i, $("#" + i)?.value]), sx = moved ? [] : [...el.querySelectorAll(".chips,.scroll,.hs-list")].map(x => [x.className, x.scrollLeft]), typed = moved ? [] : [...el.querySelectorAll("[data-q]")].filter(x => x.value).map(x => [x.id, x.value]);
   if (moved) ui.base = null; const sig = !moved && el.contains(act) && act.dataset.do && JSON.stringify(act.dataset);
-  el.dataset.page = sub && page !== "money" ? "one" : page; el.innerHTML = isV ? V.venue(v) : cat ? V.cat(cat) : V[page]();
-  if (page === "calc" && $("#rc")) live();
+  el.dataset.page = sub && page !== "money" ? "one" : page; el.innerHTML = av ? V.ask(av) : isV ? V.venue(v) : cat ? V.cat(cat) : V[page]();
+  if (page === "calc" && $("#rc")) live(); if (av) el.querySelectorAll("[data-a]").forEach(grow);
   if (sig && !focus) [...el.querySelectorAll("[data-do]")].find(x => JSON.stringify(x.dataset) === sig)?.focus({ preventScroll: true });
   typed.forEach(([i, x]) => { const n = document.getElementById(i); if (n) n.value = x; });
   keep.forEach(([i, x]) => { if (x && $("#" + i)) $("#" + i).value = x; }); if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
@@ -520,6 +615,7 @@ document.addEventListener("click", e => {
   }
   if (act === "day") { ui.day = ui.day === b.dataset.val ? "" : b.dataset.val; render(); }
   if (act === "month") { const [y, m] = ui.month.split("-").map(Number); ui.month = ymd(new Date(y, m - 1 + +b.dataset.val, 1)).slice(0, 7); ui.day = ""; render(); }
+  if (act === "asked") put(id, { ["k_" + b.dataset.k]: b.getAttribute("aria-checked") !== "true" });
   if (act === "status") put(id, { status: b.dataset.val });
   if (act === "close") d.close();
   if (act === "form-del") { d.close(); del(d.dataset.id); if (location.hash.slice(1) === d.dataset.id) location.hash = "venues"; }
@@ -538,7 +634,7 @@ document.addEventListener("change", async e => {
   if (t.dataset.group) { const l = t.closest("label").nextElementSibling; l.hidden = t.value !== "+"; if (!l.hidden) l.querySelector("input").focus(); }
   if (t.id === "base") put("settings", { type: "settings", baseVenue: t.value });
   if (t.id === "import" && t.files[0]) {
-    try { const a = JSON.parse(await t.files[0].text()); const ok = a.filter(x => x && typeof x.id === "string" && /^[\w-]+$/.test(x.id) && ["venue", "sdm", "guest", "event", "todo", "cost", "cat", "settings"].includes(x.type)); if (!ok.length) throw 0; ok.forEach(x => put(x.id, x)); toast(`기록 ${ok.length}개를 불러왔어요.`); }
+    try { const a = JSON.parse(await t.files[0].text()); const ok = a.filter(x => x && typeof x.id === "string" && /^[\w-]+$/.test(x.id) && ["venue", "sdm", "guest", "event", "todo", "cost", "cat", "ask", "settings"].includes(x.type)); if (!ok.length) throw 0; ok.forEach(x => put(x.id, x)); toast(`기록 ${ok.length}개를 불러왔어요.`); }
     catch { toast("우리웨딩 백업 파일이 아니에요."); }
   }
 });
@@ -548,6 +644,7 @@ document.addEventListener("focusout", e => { if (composing && e.target.matches("
 document.addEventListener("paste", e => { if (!e.target.matches("[data-q]")) return; const t = e.clipboardData.getData("text"); if (!/[\n\t]/.test(t.trim())) return; e.preventDefault(); e.target.setRangeText(t.trim().split(/[\r\n\t]+/).filter(Boolean).join(", "), e.target.selectionStart, e.target.selectionEnd, "end"); });
 ["input", "change"].forEach(n => document.addEventListener(n, e => { if (e.target.closest("#pasteform")) previewPaste(); }));
 document.addEventListener("submit", async e => {
+  if (e.target.matches(".aq")) { e.preventDefault(); const i = e.target.querySelector("input"), n = i.value.trim(); composing = false; i.focus(); if (!n) return; i.value = ""; put(newId("ask"), { type: "ask", group: e.target.dataset.g, name: n, createdAt: Date.now() }); return; }
   if (e.target.matches(".gq")) { e.preventDefault(); const { side, g } = e.target.dataset, i = e.target.querySelector("input"), a = readNames(i.value); composing = false; i.focus(); if (!a.length) return; i.value = ""; addGuests(side, a.map(x => ({ ...x, group: g }))); if (a.length > 1) toast(`${a.length}개를 넣었어요.`); }
   if (e.target.id === "pasteform") { e.preventDefault(); const f = e.target, side = f.elements.side.value, x = readSheet(f.elements.t.value, side); if (!x.rows.length) return; $("#dlg").close(); ui.side = side;
     // 비어 있던 쪽에 시트를 넣으면 시트에 없는 기본 그룹은 빈 카드로 남지 않게 숨긴다. 그룹 추가에서 다시 만들 수 있다.
@@ -588,6 +685,9 @@ document.addEventListener("input", e => {
   if (t.id === "num") { const s = STEPS[ui.cs], n = calc(t.value), h = $("#hint"), bad = t.value.trim() && (n === null || n < 0 || n > 1e11); h.className = "hint" + (bad ? " bad" : ""); h.textContent = bad ? "식을 끝까지 적어 주세요. 예: 11만+5천" : isExpr(t.value) || /[만억천백]/.test(t.value) ? "= " + fmt(s, n) : ""; if (!bad) { edit({ [s.k]: n ?? "" }); live(); } }
   if (t.dataset.i && t.matches("#view [data-x]")) { setExtra(+t.dataset.i, t.dataset.x === "s" ? { s: t.value, amount: calc(t.value) || 0 } : { name: t.value }); live(); }
 });
+document.addEventListener("input", e => { const t = e.target; if (!t.matches("[data-a]")) return; grow(t); ans = { id: t.dataset.id, k: t.dataset.a, v: t.value.trim() }; clearTimeout(ansT); ansT = setTimeout(saveAns, 700); });
+document.addEventListener("focusout", e => { if (!e.target.matches("[data-a]")) return; hold = Date.now() + 350; saveAns(); setTimeout(render, 360); });
+addEventListener("resize", () => document.querySelectorAll("[data-a]").forEach(grow));
 addEventListener("resize", ruler); addEventListener("pagehide", flush);
 
 addEventListener("hashchange", () => { flush(); if ($("#dlg").open) $("#dlg").close(); render(); });
