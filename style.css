@@ -153,3 +153,14 @@ main[data-page=calc]{padding-bottom:calc(90px + env(safe-area-inset-bottom))}.si
 /* 접수한 식장 카드가 하나 더 나올 때 빈칸이 생기지 않게 한다. */
 @media(min-width:700px) and (max-width:999px){main[data-page=home]>.hero+.hero+.card:not(.hero){grid-column:1/-1}}
 @media(min-width:1000px){main[data-page=home]>.hero+.hero~.fl{grid-column:1/-1}}
+
+
+/* 하객 명단: 신랑은 파랑, 신부는 보라. 이름은 시트의 세로줄처럼 그룹 카드 안에 모은다. */
+.gl{margin-top:0}.four{grid-template-columns:repeat(4,1fr)}.gbars{display:grid;gap:12px}h2+.gbars{margin-top:12px}.gbars button,.gbars a{display:block;width:100%;min-height:44px;text-decoration:none}.gbars .head{min-height:0}.gbars .bar{margin-top:5px;height:12px}.gbars .sub{display:block;margin-top:4px}
+.gtool{display:flex;gap:8px}.gtool .btn{flex:1;padding:0 10px;font-size:15px}
+.gcols{columns:1;column-gap:16px}.gcard{break-inside:avoid;margin-bottom:16px;border-top:4px solid var(--c);padding-top:12px;scroll-margin-top:calc(74px + env(safe-area-inset-top))}.gh{display:flex;align-items:center;flex:none}.gh .icb{margin-right:-12px;color:var(--mute)}.gh svg{width:19px;height:19px}
+.gnames{display:flex;flex-wrap:wrap;gap:6px}.gnames button{min-height:40px;padding:0 12px;border-radius:8px;background:var(--fill);font-size:15px;display:inline-flex;align-items:center;gap:6px;text-align:left}.gnames svg{width:16px;height:16px;color:var(--deep)}.gnames .r1{background:var(--mint);color:var(--green);font-weight:500}.gnames .r2{color:var(--mute);text-decoration:line-through}
+.gq{display:flex;gap:6px;padding:0;margin-top:10px}.gq input{flex:1;min-height:46px}.gq .btn{min-height:46px;padding:0 14px;font-size:15px;flex:none}
+@media(max-width:699px){#tabs{padding-inline:2px}.four{grid-template-columns:1fr 1fr}}
+@media(min-width:700px){main[data-page=guests]{grid-template-columns:1fr 1fr;align-items:start}main[data-page=guests]>.wide{grid-column:1/-1}.gtool .btn{flex:none;padding:0 18px}.gcols{columns:2;column-gap:20px}.gcard{margin-bottom:20px;scroll-margin-top:100px}}
+@media(min-width:1000px){.gcols{columns:3}}

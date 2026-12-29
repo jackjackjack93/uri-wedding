@@ -49,6 +49,12 @@ function del(id) {
   if (cloud) cloud.del(id).catch(cloudFail); else { delete items[id]; writeLocal(); render(); }
   toast("삭제했어요.", "되돌리기", () => put(id, old));
 }
+/* 여러 기록을 한 번에 저장한다. 값이 null이면 지운다. */
+function many(rows) {
+  const now = Date.now(), R = rows.map(([id, p]) => [id, p && { ...p, id, updatedAt: now }]);
+  if (cloud) { cloud.many(R).catch(cloudFail); return; }
+  R.forEach(([id, p]) => { if (p) items[id] = { ...items[id], ...p }; else delete items[id]; }); writeLocal(); render();
+}
 /* 로그인 대신 두 사람만 아는 링크(?k=비밀 코드)로 연다. 코드는 공개 저장소에 넣지 않는다. */
 const ROOM = "uri-wedding-room";
 const okKey = k => /^[a-f0-9]{40}$/.test(k || "") ? k : "";
@@ -65,7 +71,8 @@ async function startCloud(cfg) {
     const [A, F] = await Promise.all([import(v + "app.js"), import(v + "firestore.js")]);
     const db = F.initializeFirestore(A.initializeApp(cfg), { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) });
     const at = id => F.doc(db, "rooms", key, "items", id);
-    cloud = { set: (id, p) => F.setDoc(at(id), p, { merge: true }), del: id => F.deleteDoc(at(id)) };
+    cloud = { set: (id, p) => F.setDoc(at(id), p, { merge: true }), del: id => F.deleteDoc(at(id)),
+      many: R => Promise.all(Array.from({ length: Math.ceil(R.length / 400) }, (_, i) => { const b = F.writeBatch(db); R.slice(i * 400, i * 400 + 400).forEach(([id, p]) => p ? b.set(at(id), p, { merge: true }) : b.delete(at(id))); return b.commit(); })) };
     F.onSnapshot(F.collection(db, "rooms", key, "items"), { includeMetadataChanges: true }, s => {
       items = {}; s.forEach(d => { items[d.id] = d.data(); });
       cloudReady = !s.metadata.fromCache; state = "cloud"; render();
@@ -86,7 +93,20 @@ const SDM_ASK = { "스튜디오": ["원본과 수정본 파일값이 견적에 �
 const CATS = { cost: ["식장", "스드메", "예복과 한복", "예물과 예단", "신혼여행", "신혼집과 혼수", "청첩장", "기타"],
   todo: ["식장", "스드메", "예복과 한복", "예물과 예단", "신혼여행", "신혼집과 혼수", "청첩장", "기타"],
   event: ["상담", "투어", "계약", "피팅", "촬영", "가족", "기타"] };
-const cats = g => [...new Set([...CATS[g], ...list("cat").filter(c => c.group === g).map(c => c.name)])];
+/* 하객: 그룹은 신랑과 신부가 따로 가진다. 불참은 예상 인원에서 뺀다. */
+const SIDES = ["신랑", "신부"], SCOL = { "신랑": "#1a76cc", "신부": "#a797ee" }, GGROUPS = ["가족", "친척", "친구", "직장", "부모님 지인"], RSVP = ["미정", "참석", "불참"];
+const guestsOf = s => list("guest").filter(x => (x.side || SIDES[0]) === s), gName = x => x.group || "기타", heads = a => a.reduce((n, x) => n + (x.rsvp === "불참" ? 0 : +x.count || 1), 0);
+const sideGroups = s => { const hid = settings().guestHide || []; return [...new Set([...GGROUPS.filter(g => !hid.includes(s + ":" + g)), ...list("cat").filter(c => c.group === "guest-" + s).map(c => c.name), ...guestsOf(s).map(gName)])]; };
+/* "홍길동, 외가 10명"을 이름과 인원으로 나눈다. */
+const readNames = t => t.split(/[,，、\n\t]+/).map(x => x.trim()).filter(Boolean).map(x => { const m = /^(.+?)\s*(\d{1,3})\s*명$/.exec(x); return m && +m[2] ? { name: m[1].slice(0, 40), count: +m[2] } : { name: x.slice(0, 40), count: 1 }; });
+function addGuests(side, rows, extra = []) { const now = Date.now(); many(rows.map((x, i) => [newId("guest") + i, { type: "guest", side, group: x.group, name: x.name, count: x.count, rsvp: RSVP[0], createdAt: now + i }]).concat(extra)); }
+/* 시트에서 복사한 표를 읽는다. 첫 줄은 그룹 이름, 그 아래는 사람 이름. 이미 있는 이름은 뺀다. */
+function readSheet(text, side) {
+  const R = text.replace(/\r/g, "").split("\n").map(l => l.split("\t").map(c => c.trim().replace(/^"|"$/g, ""))).filter(r => r.some(Boolean)), h = R[0] || [], seen = new Set(guestsOf(side).map(x => gName(x) + "\n" + x.name)); let dup = 0, lost = 0; const rows = [];
+  for (let c = 0; c < Math.max(0, ...R.map(r => r.length)); c++) R.slice(1).forEach(r => { if (!r[c]) return; if (!h[c]) { lost++; return; } const x = readNames(r[c].replace(/,/g, " "))[0]; if (!x) return; const g = h[c].slice(0, 20), k = g + "\n" + x.name; if (seen.has(k)) { dup++; return; } seen.add(k); rows.push({ ...x, group: g }); });
+  return { rows, dup, lost, groups: [...new Set(rows.map(x => x.group))] };
+}
+const cats = g => g === "guest" ? [...new Set(SIDES.flatMap(sideGroups))] : [...new Set([...CATS[g], ...list("cat").filter(c => c.group === g).map(c => c.name)])];
 const people = () => ["함께", settings().groom || "신랑", settings().bride || "신부"];
 const WHO = ["함께", "신랑", "신부"], whoName = w => people()[Math.max(0, WHO.indexOf(w))];
 /* 한국소비자원 참가격, 2026년 10월, 서울(강남), 표본 731건 */
@@ -125,6 +145,7 @@ const FORMS = {
   event: { title: "일정", fields: () => [["title", "일정 이름", "text", 1], ["at", "날짜와 시간", "datetime-local", 1], ["cat", "분류", cats("event"), 0, "event"], ["venueId", "관련 식장", venueOpts()], ["place", "장소", "text"], ["memo", "메모", "area"]] },
   todo: { title: "할 일", fields: () => [["title", "할 일", "text", 1], ["due", "언제까지", "date"], ["urgent", "중요도", ["보통", "급함"]], ["who", "담당", WHO.map(w => [w, whoName(w)])], ["cat", "분류", cats("todo"), 0, "todo"], ["venueId", "관련 식장", venueOpts()], ["memo", "메모", "area"]] },
   cost: { title: "비용", fields: () => [["title", "항목 이름", "text", 1], ["cat", "분류", cats("cost"), 0, "cost"], ["plan", "예상 금액", "won"], ["paid", "지금까지 낸 금액", "won"], ["due", "잔금 치르는 날", "date"], ["memo", "업체와 메모", "area"]] },
+  guest: { title: "하객", fields: () => [["name", "이름", "text", 1], ["side", "어느 쪽 하객", SIDES], ["group", "그룹", cats("guest"), 0, "guest"], ["count", "오는 인원(본인 포함)", "int"], ["rsvp", "참석 여부", RSVP], ["invite", "청첩장", ["아직", "전달함"]], ["memo", "메모", "area"]] },
   settings: { title: "기본 정보", fields: () => [["weddingOn", "예식일", "date"], ["budget", "전체 예산", "won"], ["groom", "신랑 이름 또는 별명", "text"], ["bride", "신부 이름 또는 별명", "text"]] }
 };
 const optHtml = (o, v) => o.map(x => { const [k, l] = Array.isArray(x) ? x : [x, x || "아직 없음"]; return `<option value="${esc(k)}"${String(v ?? "") === String(k) ? " selected" : ""}>${esc(l)}</option>`; }).join("");
@@ -138,13 +159,13 @@ function openForm(type, id, preset, focusKey) {
     if (t === "extras") return `<div class="fld"><span>${label}</span><div id="xs">${(v || []).map(xRow).join("")}</div><button type="button" class="btn" data-do="x-add">항목 추가</button></div>`;
     if (t === "photo") return `<div class="fld"><span>${label}</span><div class="phf"><img class="ph" id="ph" alt="고른 사진" src="${photo}"${photo ? "" : " hidden"}><label class="btn file">${ic("pic")}사진 고르기<input id="f-photo" type="file" accept="image/*"></label><button type="button" class="btn" id="ph-del"${photo ? "" : " hidden"}>빼기</button></div></div>`;
     let f;
-    if (Array.isArray(t)) { const o = has(v) && !t.some(x => (Array.isArray(x) ? x[0] : x) === v) ? [...t, v] : t; f = `<select ${a}${group ? ` data-group="${group}"` : ""}>${optHtml(o, v)}${group ? '<option value="+">새 분류 추가</option>' : ""}</select>`; }
+    if (Array.isArray(t)) { const o = has(v) && !t.some(x => (Array.isArray(x) ? x[0] : x) === v) ? [...t, v] : t; f = `<select ${a}${group ? ` data-group="${group}"` : ""}>${optHtml(o, v)}${group ? '<option value="+">새 ${group === "guest" ? "그룹" : "분류"} 추가</option>' : ""}</select>`; }
     if (Array.isArray(t) && t.length <= 3 && !group && k !== "venueId") { const o = t.map(x => Array.isArray(x) ? x : [x, x]), c = o.some(x => x[0] === v) ? v : o[0][0]; if (!has(v) || c === v) return `<fieldset><legend>${esc(label)}</legend><div class="seg">${o.map(([x, l]) => `<label><input type="radio" name="${k}" value="${esc(x)}"${x === c ? " checked" : ""}><span>${esc(l)}</span></label>`).join("")}</div></fieldset>`; }
     if (f) ; else if (t === "area") f = `<textarea ${a}>${esc(v)}</textarea>`;
     else if (t === "won") f = wonIn(v, a);
     else if (t === "int") f = `<input ${a} inputmode="numeric" data-won value="${esc(v)}">`;
     else f = `<input ${a} type="${t}" value="${esc(v)}" autocomplete="off">`;
-    return `<label>${esc(label)}${f}</label>${group ? `<label hidden>새 분류 이름<input id="f-${k}-new" maxlength="20"></label>` : ""}`;
+    return `<label>${esc(label)}${f}</label>${group ? `<label hidden>새 ${group === "guest" ? "그룹" : "분류"} 이름<input id="f-${k}-new" maxlength="20"></label>` : ""}`;
   }).join("");
   const d = $("#dlg");
   d.innerHTML = `<form novalidate><span class="grab"></span><h2 id="dlg-title">${F.title} ${isNew ? "추가" : "고치기"}</h2>${html}<p class="err" role="alert"></p><div class="act"><button type="button" class="btn" data-do="close">취소</button>${isNew || type === "settings" ? "" : '<button type="button" class="btn bad" data-do="form-del">삭제</button>'}<button class="btn main">저장</button></div></form>`;
@@ -161,7 +182,7 @@ function openForm(type, id, preset, focusKey) {
       if (t === "extras") { out[k] = [...form.querySelectorAll(".xrow")].map(r => { const g = n => r.querySelector(`[data-x=${n}]`).value.trim(); const amount = (g("amount").startsWith("-") ? -1 : 1) * g("amount").replace(/\D/g, "") || 0; return { name: g("name") || "추가 비용", amount, per: g("per"), ...(r.dataset.s && +r.dataset.a === amount ? { s: r.dataset.s } : {}) }; }).filter(x => x.amount || x.name !== "추가 비용"); continue; }
       if (t === "photo") { out[k] = photo; continue; }
       const el = form.elements[k]; let v = el.value.trim();
-      if (group && v === "+") { v = $(`#f-${k}-new`).value.trim(); if (!v) { err.textContent = "새 분류 이름을 적어 주세요."; return; } if (!cats(group).includes(v)) addCat(group, v); }
+      if (group && v === "+") { v = $(`#f-${k}-new`).value.trim(); if (!v) { err.textContent = "새 이름을 적어 주세요."; return; } if (group !== "guest" && !cats(group).includes(v)) addCat(group, v); }
       if (req && !v) { err.textContent = `${label} 칸을 채워 주세요.`; el.focus(); return; }
       if (t === "won" || t === "int") v = v === "" ? "" : +v.replace(/\D/g, "");
       if (t === "url" && v && !/^https?:\/\//i.test(v)) v = "https://" + v;
@@ -177,9 +198,24 @@ function openForm(type, id, preset, focusKey) {
   if (focusKey) { const x = form.elements[focusKey], n = x?.length && !x.tagName ? x[0] : x; if (n) { n.focus({ preventScroll: true }); (n.closest("fieldset,label") || n).scrollIntoView({ block: "center" }); } }
 }
 const sdmPreset = () => ({ kind: location.hash === "#sdm" && ui.sdm !== "전체" ? ui.sdm : KINDS[0] });
+const guestPreset = () => { const side = location.hash === "#guests" && ui.side !== "전체" ? ui.side : SIDES[0]; return { side, group: sideGroups(side)[0] || "기타", count: 1 }; };
+const sideSeg = v => `<fieldset><legend>어느 쪽 하객</legend><div class="seg">${SIDES.map(s => `<label><input type="radio" name="side" value="${s}"${s === v ? " checked" : ""}><span>${s}</span></label>`).join("")}</div></fieldset>`;
+const sheet = (id, title, body, foot) => { const d = $("#dlg"); d.innerHTML = `<form id="${id}" novalidate><span class="grab"></span><h2 id="dlg-title">${title}</h2>${body}<p class="err" role="alert"></p><div class="act"><button type="button" class="btn" data-do="close">취소</button>${foot}</div></form>`; d.showModal(); d.scrollTop = 0; };
+function openGroup(side, g) {
+  const n = g ? guestsOf(side).filter(x => gName(x) === g).length : 0;
+  sheet("grpform", g ? "그룹 고치기" : "그룹 추가", `<label>그룹 이름<input name="g" maxlength="20" autocomplete="off" placeholder="예: 대학교 친구" value="${esc(g)}"></label>${sideSeg(side)}${n ? `<p class="sub">이 그룹의 이름 ${n}개도 함께 바뀌어요.</p>` : ""}`, `${g ? '<button type="button" class="btn bad" data-do="grp-del">삭제</button>' : ""}<button class="btn main">저장</button>`);
+  Object.assign($("#grpform").dataset, { side, g });
+}
+/* 그룹을 옮기거나 지울 때, 기본 그룹은 숨김 목록에 넣고 직접 만든 그룹은 기록을 지운다. */
+const dropGroup = (side, g) => [...list("cat").filter(c => c.group === "guest-" + side && c.name === g).map(c => [c.id, null]), ...(GGROUPS.includes(g) ? [["settings", { type: "settings", guestHide: [...new Set([...(settings().guestHide || []), side + ":" + g])] }]] : [])];
+const makeGroup = (side, g) => GGROUPS.includes(g) ? [["settings", { type: "settings", guestHide: (settings().guestHide || []).filter(x => x !== side + ":" + g) }]] : [[newId("cat"), { type: "cat", group: "guest-" + side, name: g, createdAt: Date.now() }]];
+function openPaste() {
+  sheet("pasteform", "시트에서 붙여넣기", `<p class="sub">구글 시트나 엑셀에서 그룹 이름이 있는 줄부터 끝까지 복사해 붙여 넣어 주세요. 첫 줄은 그룹 이름, 그 아래는 사람 이름으로 읽어요.</p>${sideSeg(ui.side === "전체" ? SIDES[0] : ui.side)}<label>복사한 내용<textarea name="t" rows="6" placeholder="여기에 붙여 넣기"></textarea></label><div id="pv" class="sub" role="status"></div>`, '<button class="btn main" disabled>넣기</button>');
+}
+function previewPaste() { const f = $("#pasteform"), x = readSheet(f.elements.t.value, f.elements.side.value), n = x.rows.length; f.querySelector(".main").disabled = !n; f.querySelector(".main").textContent = n ? `${n}개 넣기` : "넣기"; $("#pv").innerHTML = !f.elements.t.value.trim() ? "" : `${n ? `<b>그룹 ${x.groups.length}개, 이름 ${n}개를 찾았어요.</b><br>${x.groups.map(g => `${esc(g)} ${x.rows.filter(y => y.group === g).length}개`).join(", ")}` : "새로 넣을 이름이 없어요. 첫 줄에 그룹 이름이 있는지 확인해 주세요."}${x.dup ? `<br>이미 있거나 겹치는 이름 ${x.dup}개는 빼요.` : ""}${x.lost ? `<br><span class="bad">그룹 이름이 없는 칸 ${x.lost}개는 넣지 못해요.</span>` : ""}`; }
 const addCat = (group, name) => put(newId("cat"), { type: "cat", group, name, createdAt: Date.now() });
 function openPicker() {
-  $("#dlg").innerHTML = `<div class="pick"><span class="grab"></span><h2 id="dlg-title">무엇을 추가할까요</h2><div class="pg">${["venue", "sdm", "event", "todo", "cost"].map(t => `<button type="button" data-do="new" data-type="${t}"><span class="ci">${ic(TYPEICON[t])}</span>${FORMS[t].title}</button>`).join("")}</div><button type="button" class="btn soft" data-do="close">닫기</button></div>`;
+  $("#dlg").innerHTML = `<div class="pick"><span class="grab"></span><h2 id="dlg-title">무엇을 추가할까요</h2><div class="pg">${["venue", "sdm", "guest", "event", "todo", "cost"].map(t => `<button type="button" data-do="new" data-type="${t}"><span class="ci">${ic(TYPEICON[t])}</span>${FORMS[t].title}</button>`).join("")}</div><button type="button" class="btn soft" data-do="close">닫기</button></div>`;
   $("#dlg").showModal();
 }
 
@@ -192,6 +228,7 @@ const I = {
   check: '<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.6-4.9"/>',
   calc: '<rect x="5" y="3" width="14" height="18" rx="2.500"/><path d="M8.500 7.500h7M9 12h.01M12 12h.01M15 12h.01M9 16h.01M12 16h.01M15 16h.01"/>',
   undo: '<path d="M8 5 4 9l4 4M4 9h10a5.500 5.500 0 0 1 0 11H9"/>', x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  people: '<circle cx="9" cy="8.500" r="3.500"/><path d="M3 19.500c0-4 2.500-6 6-6s6 2 6 6M15.500 5.300a3.500 3.500 0 0 1 0 6.400M17.500 14c2.200.7 3.500 2.600 3.500 5.500"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   gear: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   back: '<path d="m14.5 5-7 7 7 7"/>', next: '<path d="m9.5 5 7 7-7 7"/>',
@@ -274,9 +311,9 @@ function setVal(n) { const s = STEPS[ui.cs], v = cur(), h = $("#hint"); edit({ [
 
 
 /* ---------- 화면 ---------- */
-const ui = { cv: "", cs: 0, base: null, venues: "list", vtab: "talk", todo: "전체", sdm: "전체", month: today().slice(0, 7), day: "" };
-const TABS = [["home", "홈", "home"], ["venues", "식장", "hall"], ["sdm", "스드메", "dress"], ["schedule", "일정", "cal"], ["calc", "비용", "calc"], ["todo", "할 일", "check"]];
-const TYPEICON = { venue: "hall", sdm: "dress", event: "cal", todo: "check", cost: "wallet" };
+const ui = { cv: "", cs: 0, base: null, venues: "list", vtab: "talk", todo: "전체", sdm: "전체", side: "전체", month: today().slice(0, 7), day: "" };
+const TABS = [["home", "홈", "home"], ["venues", "식장", "hall"], ["sdm", "스드메", "dress"], ["guests", "하객", "people"], ["schedule", "일정", "cal"], ["calc", "비용", "calc"], ["todo", "할 일", "check"]];
+const TYPEICON = { venue: "hall", sdm: "dress", guest: "people", event: "cal", todo: "check", cost: "wallet" };
 const empty = (msg, type, label, cat) => `<div class="empty"><p>${msg}</p><button class="btn soft" data-do="new" data-type="${type}"${cat ? ` data-cat="${esc(cat)}"` : ""}>${label}</button></div>`;
 const card = (title, body, more = "") => `<section class="card">${title ? `<div class="head"><h2>${title}</h2>${more}</div>` : ""}${body}</section>`;
 const seg = (key, opts, label) => `<div class="seg" role="group" aria-label="${label}">${opts.map(([k, l]) => `<button id="seg-${k}" aria-pressed="${ui[key] === k}" data-do="ui" data-key="${key}" data-val="${k}">${l}</button>`).join("")}</div>`;
@@ -351,6 +388,21 @@ const V = {
     ${k === "전체" ? card("할 일", t.length ? rowsOf([...t.filter(x => !x.done).sort(todoSort), ...t.filter(x => x.done)], todoRow) : empty("등록한 할 일이 없어요.", "todo", "할 일 추가", "스드메"), t.length ? more("todo") : "") + card("그 밖의 비용", c.length ? rowsOf(c, costRow) : empty("부케나 헬퍼 비용처럼 따로 드는 돈을 적어 두세요.", "cost", "비용 추가", "스드메"), c.length ? more("cost") : "") : ""}
     ${off.length ? `<section class="wide"><div class="head out"><h2>제외한 업체</h2></div><ul class="vlist">${off.map(sdmCard).join("")}</ul></section>` : ""}`;
   },
+  guests() {
+    const S = SIDES.map(s => { const a = guestsOf(s); return { s, a, n: heads(a), G: sideGroups(s).map(g => { const m = a.filter(x => gName(x) === g); return { g, m, n: heads(m) }; }) }; }), all = list("guest"), total = S[0].n + S[1].n;
+    const top = `<div class="seg wide" role="group" aria-label="하객 나눠 보기">${[["전체", total], ...S.map(x => [x.s, x.n])].map(([k, n]) => `<button id="sd-${k}" aria-pressed="${ui.side === k}" data-do="ui" data-key="side" data-val="${k}">${k === "전체" ? k : k + " 쪽"} ${n}명</button>`).join("")}</div>`;
+    if (ui.side === "전체") {
+      const mx = Math.max(1, ...S.flatMap(x => x.G.map(g => g.n))), vs = inPlay().filter(v => +v.guarantee), by = k => all.filter(x => (x.rsvp || RSVP[0]) === k).reduce((n, x) => n + (+x.count || 1), 0), inv = all.filter(x => x.invite === "전달함").length;
+      return top + `<section class="card sum wide"><span class="sub">예상 하객</span><p class="total">${total}명</p>${total ? `<div class="bar" aria-hidden="true">${S.filter(x => x.n).map(x => `<i style="flex:${x.n};background:${SCOL[x.s]}"></i>`).join("")}</div><div class="leg gl">${S.map(x => `<span><i class="dot" style="background:${SCOL[x.s]}"></i>${x.s} 쪽 ${x.n}명, ${Math.round(x.n / total * 100)}%</span>`).join("")}</div>` : '<p class="sub">신랑 쪽과 신부 쪽을 나눠 이름을 적으면 인원을 바로 비교할 수 있어요.</p>'}
+      ${all.length ? `<div class="two four">${[["참석", by("참석")], ["미정", by("미정")], ["불참", by("불참")]].map(([k, n]) => `<span><i>${k}</i>${n}명</span>`).join("")}<span><i>청첩장 전달</i>${inv} / ${all.length}</span></div><p class="sub">예상 하객에는 불참으로 표시한 사람이 빠져 있어요.</p>` : ""}</section>
+      ${S.map(x => card(`<i class="dot" style="background:${SCOL[x.s]}"></i>${x.s} 쪽`, x.a.length ? `<ul class="gbars">${x.G.filter(g => g.m.length).map(g => `<li><button data-do="goside" data-side="${x.s}" data-g="${esc(g.g)}"><span class="head"><span>${esc(g.g)}</span><b class="num">${g.n}명</b></span><span class="bar" aria-hidden="true"><i style="width:${g.n / mx * 100}%;background:${SCOL[x.s]}"></i></span></button></li>`).join("")}</ul>` : `<div class="empty"><p>아직 적은 이름이 없어요.</p><button class="btn soft" data-do="ui" data-key="side" data-val="${x.s}">${x.s} 쪽 적기</button></div>`, `<b class="num">${x.n}명</b>`)).join("")}
+      ${total && vs.length ? `<section class="card wide"><h2>식장 보증인원과 비교</h2><ul class="gbars">${vs.map(v => { const d = total - v.guarantee; return `<li><a href="#${esc(v.id)}"><span class="head"><span>${esc(v.name)}</span><b class="num">${total} / ${+v.guarantee}명</b></span><span class="bar" aria-hidden="true"><i style="width:${Math.min(100, total / v.guarantee * 100)}%;background:var(--sky)"></i></span><span class="sub">${d < 0 ? `보증인원보다 ${-d}명 적어요.` : d ? `보증인원보다 ${d}명 많아요.` : "보증인원과 같아요."}</span></a></li>`; }).join("")}</ul></section>` : ""}`;
+    }
+    const x = S.find(y => y.s === ui.side);
+    return top + `<div class="gtool wide"><button class="btn white" data-do="paste">시트에서 붙여넣기</button><button class="btn white" data-do="grp" data-side="${x.s}" data-g="">그룹 추가</button></div>
+    <div class="gcols wide">${x.G.map(({ g, m, n }) => { const k = encodeURIComponent(g); return `<section class="card gcard" id="g-${k}" style="--c:${SCOL[x.s]}"><div class="head"><h2>${esc(g)}</h2><span class="gh"><b class="num">${n}명</b><button class="icb" data-do="grp" data-side="${x.s}" data-g="${esc(g)}" aria-label="${esc(g)} 그룹 고치기">${ic("pen")}</button></span></div>${m.length ? `<ul class="gnames">${m.map(y => `<li><button class="r${RSVP.indexOf(y.rsvp || RSVP[0])}" data-do="edit" data-type="guest" data-id="${esc(y.id)}" aria-label="${esc([y.name, y.count > 1 && y.count + "명", y.rsvp || RSVP[0], y.invite === "전달함" && "청첩장 전달함"].filter(Boolean).join(", "))}">${esc(y.name)}${y.count > 1 ? ` <b>${y.count}명</b>` : ""}${y.invite === "전달함" ? ic("mail") : ""}</button></li>`).join("")}</ul>` : ""}<form class="gq" data-side="${x.s}" data-g="${esc(g)}"><input id="gq-${k}" data-q aria-label="${esc(g)}에 이름 추가" placeholder="이름 적기" autocomplete="off" enterkeyhint="done"><button class="btn soft">추가</button></form></section>`; }).join("")}</div>
+    <p class="note wide">쉼표로 여러 명을 한 번에 적을 수 있어요. "외가 10명"처럼 적으면 10명으로 계산해요. 이름을 누르면 참석 여부와 청첩장을 표시할 수 있어요.</p>`;
+  },
   schedule() {
     const a = allEvents(), [y, m] = ui.month.split("-").map(Number), first = new Date(y, m - 1, 1).getDay(), days = new Date(y, m, 0).getDate(), t = today(), hit = {};
     a.forEach(e => (hit[e.at.slice(0, 10)] ||= []).push(e));
@@ -386,7 +438,7 @@ const V = {
     ${card("비용", c.length ? rowsOf(c, costRow) : empty("등록한 비용이 없어요.", "cost", "비용 추가", n), c.length ? more("cost") : "")}`;
   },
   settings() {
-    const s = settings(), cl = list("cat"), G = { cost: "비용", todo: "할 일", event: "일정" };
+    const s = settings(), cl = list("cat").filter(c => CATS[c.group]), G = { cost: "비용", todo: "할 일", event: "일정" };
     return card("기본 정보", `<dl>${[["예식일", s.weddingOn ? when(s.weddingOn) : "미정"], ["전체 예산", s.budget ? won(s.budget) : "미정"], ["신랑", s.groom || "미정"], ["신부", s.bride || "미정"]].map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`, '<button class="lnk" data-do="edit" data-type="settings" data-id="settings">고치기</button>')
     + card("직접 만든 분류", `${cl.length ? `<ul class="rows">${cl.map(c => `<li class="row"><span class="grow"><b>${esc(c.name)}</b><span class="sub">${G[c.group]}</span></span><button class="lnk" data-do="del" data-id="${esc(c.id)}">삭제</button></li>`).join("")}</ul>` : '<p class="sub">아직 없어요. 비용 분류를 추가하면 홈 화면에도 나와요.</p>'}
     <form id="catform"><label>추가할 곳<select id="cat-group">${optHtml(Object.entries(G), "cost")}</select></label><label>분류 이름<input id="cat-name" maxlength="20" placeholder="예: 부모님 선물"></label><button class="btn soft">분류 추가</button></form>`)
@@ -406,25 +458,28 @@ const V = {
   }
 };
 
-let lastRoute = null;
+let lastRoute = null, composing = false;
 function render(force) {
   let r = "home"; try { r = decodeURIComponent(location.hash.slice(1)) || "home"; } catch {} if (r === "cat/스드메") r = "sdm";
   const v = items[r], el = $("#view"), locked = state !== "local" && state !== "cloud", isV = v && v.type === "venue", cat = r.startsWith("cat/") ? r.slice(4) : "";
   const page = isV ? "venues" : cat ? "home" : V[r] && !["venue", "cat"].includes(r) ? r : "home", sub = isV || cat || page === "settings" || page === "money", tab = page === "money" ? "calc" : page;
   // 계산기에 숫자를 적거나 눈금자를 미는 중이면 화면을 새로 그리지 않고 숫자만 바꾼다.
   if (!force && page === "calc" && lastRoute === r && !locked && cur() && $("#rc") && (drag || calcKey === shape() || el.contains(document.activeElement) && document.activeElement.matches("#num,[data-x]"))) return live();
+  // 한글을 조합하는 중에 화면을 새로 그리면 글자가 끊긴다. 조합이 끝나면 그린다.
+  if (!force && composing && lastRoute === r && document.activeElement?.matches("[data-q]")) return;
   document.body.classList.toggle("locked", locked);
   $("#tabs").hidden = locked; $("#add").hidden = locked || (sub && page !== "money") || page === "calc";
-  const title = isV ? v.name : cat || { settings: "설정", home: "우리 결혼 준비", calc: "비용 계산", money: "전체 비용" }[page] || TABS.find(t => t[0] === page)[1];
+  const title = isV ? v.name : cat || { settings: "설정", home: "우리 결혼 준비", calc: "비용 계산", money: "전체 비용", guests: "하객 명단" }[page] || TABS.find(t => t[0] === page)[1];
   $("header").className = sub ? "sub-h" : ""; 
   $("header").innerHTML = locked ? "<h1>우리웨딩</h1>" : `${sub ? `<a class="icb" href="#${isV ? "venues" : page === "money" ? "calc" : "home"}" aria-label="뒤로">${ic("back")}</a>` : ""}<h1>${page === "home" && !sub ? `<span class="sub">${when(today())}</span>` : ""}${esc(title)}</h1>${page === "calc" ? '<a class="btn soft" href="#money">전체 비용</a>' : ""}${sub ? "" : `<a class="icb" href="#settings" aria-label="설정">${ic("gear")}</a>`}`;
   if (state === "nokey") { if (!$("#keyform")) el.innerHTML = `<section class="card gate"><img src="cover.jpg" alt=""><h2>우리 둘 링크로 열어 주세요</h2><p class="sub">링크를 복사해 아래에 붙여 넣어도 돼요.</p><form id="keyform"><label>우리 둘 링크<input id="key" autocomplete="off" autocapitalize="off" spellcheck="false"></label><p class="err" role="alert">${esc(cloudError)}</p><button class="btn main">열기</button></form></section>`; return; }
   if (locked) { el.innerHTML = `<section class="card gate"><img src="cover.jpg" alt=""><h2>${state === "error" ? "연결하지 못했어요" : "불러오는 중"}</h2><p class="sub">${esc(cloudError)}</p></section>`; return; }
-  const moved = lastRoute !== null && lastRoute !== r, act = document.activeElement, focus = !moved && el.contains(act) && act.id, keep = ["cat-name", "cat-group"].map(i => [i, $("#" + i)?.value]), sx = moved ? [] : [...el.querySelectorAll(".chips,.scroll,.hs-list")].map(x => [x.className, x.scrollLeft]);
+  const moved = lastRoute !== null && lastRoute !== r, act = document.activeElement, focus = !moved && el.contains(act) && act.id, keep = ["cat-name", "cat-group"].map(i => [i, $("#" + i)?.value]), sx = moved ? [] : [...el.querySelectorAll(".chips,.scroll,.hs-list")].map(x => [x.className, x.scrollLeft]), typed = moved ? [] : [...el.querySelectorAll("[data-q]")].filter(x => x.value).map(x => [x.id, x.value]);
   if (moved) ui.base = null; const sig = !moved && el.contains(act) && act.dataset.do && JSON.stringify(act.dataset);
   el.dataset.page = sub && page !== "money" ? "one" : page; el.innerHTML = isV ? V.venue(v) : cat ? V.cat(cat) : V[page]();
   if (page === "calc" && $("#rc")) live();
   if (sig && !focus) [...el.querySelectorAll("[data-do]")].find(x => JSON.stringify(x.dataset) === sig)?.focus({ preventScroll: true });
+  typed.forEach(([i, x]) => { const n = document.getElementById(i); if (n) n.value = x; });
   keep.forEach(([i, x]) => { if (x && $("#" + i)) $("#" + i).value = x; }); if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
   sx.forEach(([c, x]) => { const n = el.querySelector("." + c.split(" ").join(".")); if (n) n.scrollLeft = x; });
   if (!sx.length) { const c = el.querySelector(".chips [aria-pressed=true]"); if (c) c.parentNode.scrollLeft = c.offsetLeft - c.parentNode.offsetLeft - 60; }
@@ -452,9 +507,17 @@ document.addEventListener("click", e => {
     if (act === "per") setExtra(+b.dataset.i, { per: b.dataset.val });
     render(true); if (top) scrollTo(0, 0); if (act === "xadd") [...document.querySelectorAll('#view [data-x="name"]')].at(-1).focus(); return;
   }
-  if (act === "new") { if (d.open) d.close(); openForm(type, null, type === "sdm" ? sdmPreset() : b.dataset.cat ? { cat: b.dataset.cat } : type === "event" && ui.day && location.hash === "#schedule" ? { at: ui.day + "T12:00" } : null); }
+  if (act === "new") { if (d.open) d.close(); openForm(type, null, type === "guest" ? guestPreset() : type === "sdm" ? sdmPreset() : b.dataset.cat ? { cat: b.dataset.cat } : type === "event" && ui.day && location.hash === "#schedule" ? { at: ui.day + "T12:00" } : null); }
   if (act === "edit") openForm(type, id, null, b.dataset.focus);
   if (act === "ui") { ui[b.dataset.key] = b.dataset.val; render(); }
+  if (act === "goside") { ui.side = b.dataset.side; render(); document.getElementById("g-" + encodeURIComponent(b.dataset.g))?.scrollIntoView(); }
+  if (act === "grp") openGroup(b.dataset.side, b.dataset.g);
+  if (act === "paste") openPaste();
+  if (act === "grp-del") {
+    const { side, g } = $("#grpform").dataset, m = guestsOf(side).filter(x => gName(x) === g), cat = list("cat").filter(c => c.group === "guest-" + side && c.name === g), hide = settings().guestHide || [];
+    d.close(); many([...m.map(x => [x.id, null]), ...dropGroup(side, g)]);
+    toast(m.length ? `${g} 그룹과 이름 ${m.length}개를 삭제했어요.` : "그룹을 삭제했어요.", "되돌리기", () => many([...m, ...cat].map(x => [x.id, x]).concat(GGROUPS.includes(g) ? [["settings", { type: "settings", guestHide: hide }]] : [])));
+  }
   if (act === "day") { ui.day = ui.day === b.dataset.val ? "" : b.dataset.val; render(); }
   if (act === "month") { const [y, m] = ui.month.split("-").map(Number); ui.month = ymd(new Date(y, m - 1 + +b.dataset.val, 1)).slice(0, 7); ui.day = ""; render(); }
   if (act === "status") put(id, { status: b.dataset.val });
@@ -467,7 +530,7 @@ document.addEventListener("click", e => {
   if (act === "upload") { for (const x of Object.values(readLocal())) put(x.id, x); toast("이 기기의 기록을 올렸어요."); }
   if (act === "export") { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(Object.values(items), null, 1)], { type: "application/json" })); a.download = `우리웨딩-백업-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
 });
-$("#add").onclick = () => { const t = { venues: "venue", sdm: "sdm", schedule: "event", money: "cost", todo: "todo" }[location.hash.slice(1)]; t ? openForm(t, null, t === "sdm" ? sdmPreset() : t === "event" && ui.day ? { at: ui.day + "T12:00" } : t === "todo" && ui.todo !== "전체" ? { cat: ui.todo } : null) : openPicker(); };
+$("#add").onclick = () => { const t = { venues: "venue", sdm: "sdm", guests: "guest", schedule: "event", money: "cost", todo: "todo" }[location.hash.slice(1)]; t ? openForm(t, null, t === "guest" ? guestPreset() : t === "sdm" ? sdmPreset() : t === "event" && ui.day ? { at: ui.day + "T12:00" } : t === "todo" && ui.todo !== "전체" ? { cat: ui.todo } : null) : openPicker(); };
 $("#dlg").addEventListener("click", e => { if (e.target.id === "dlg" && $("#dlg .pick")) e.target.close(); });
 document.addEventListener("input", e => { const t = e.target; if (t.dataset.won !== undefined) { const n = t.value.replace(/\D/g, "").slice(0, 12), neg = t.dataset.x && t.value.trim().startsWith("-") ? "-" : ""; t.value = neg + (n && (+n).toLocaleString("ko-KR")); } });
 document.addEventListener("change", async e => {
@@ -475,11 +538,32 @@ document.addEventListener("change", async e => {
   if (t.dataset.group) { const l = t.closest("label").nextElementSibling; l.hidden = t.value !== "+"; if (!l.hidden) l.querySelector("input").focus(); }
   if (t.id === "base") put("settings", { type: "settings", baseVenue: t.value });
   if (t.id === "import" && t.files[0]) {
-    try { const a = JSON.parse(await t.files[0].text()); const ok = a.filter(x => x && typeof x.id === "string" && /^[\w-]+$/.test(x.id) && ["venue", "sdm", "event", "todo", "cost", "cat", "settings"].includes(x.type)); if (!ok.length) throw 0; ok.forEach(x => put(x.id, x)); toast(`기록 ${ok.length}개를 불러왔어요.`); }
+    try { const a = JSON.parse(await t.files[0].text()); const ok = a.filter(x => x && typeof x.id === "string" && /^[\w-]+$/.test(x.id) && ["venue", "sdm", "guest", "event", "todo", "cost", "cat", "settings"].includes(x.type)); if (!ok.length) throw 0; ok.forEach(x => put(x.id, x)); toast(`기록 ${ok.length}개를 불러왔어요.`); }
     catch { toast("우리웨딩 백업 파일이 아니에요."); }
   }
 });
+document.addEventListener("compositionstart", () => { composing = true; });
+document.addEventListener("compositionend", e => { composing = false; if (e.target.matches("[data-q]")) setTimeout(() => { if (!composing) render(); }); });
+document.addEventListener("focusout", e => { if (composing && e.target.matches("[data-q]")) composing = false; });
+document.addEventListener("paste", e => { if (!e.target.matches("[data-q]")) return; const t = e.clipboardData.getData("text"); if (!/[\n\t]/.test(t.trim())) return; e.preventDefault(); e.target.setRangeText(t.trim().split(/[\r\n\t]+/).filter(Boolean).join(", "), e.target.selectionStart, e.target.selectionEnd, "end"); });
+["input", "change"].forEach(n => document.addEventListener(n, e => { if (e.target.closest("#pasteform")) previewPaste(); }));
 document.addEventListener("submit", async e => {
+  if (e.target.matches(".gq")) { e.preventDefault(); const { side, g } = e.target.dataset, i = e.target.querySelector("input"), a = readNames(i.value); composing = false; i.focus(); if (!a.length) return; i.value = ""; addGuests(side, a.map(x => ({ ...x, group: g }))); if (a.length > 1) toast(`${a.length}개를 넣었어요.`); }
+  if (e.target.id === "pasteform") { e.preventDefault(); const f = e.target, side = f.elements.side.value, x = readSheet(f.elements.t.value, side); if (!x.rows.length) return; $("#dlg").close(); ui.side = side;
+    // 비어 있던 쪽에 시트를 넣으면 시트에 없는 기본 그룹은 빈 카드로 남지 않게 숨긴다. 그룹 추가에서 다시 만들 수 있다.
+    const hide = guestsOf(side).length ? [] : GGROUPS.filter(g => !x.groups.includes(g)).map(g => side + ":" + g);
+    addGuests(side, x.rows, hide.length ? [["settings", { type: "settings", guestHide: [...new Set([...(settings().guestHide || []), ...hide])] }]] : []); toast(`${side} 쪽에 이름 ${x.rows.length}개를 넣었어요.`); }
+  if (e.target.id === "grpform") {
+    e.preventDefault(); const f = e.target, { side, g } = f.dataset, n = f.elements.g.value.trim(), to = f.elements.side.value, err = f.querySelector(".err"); if (!n) { err.textContent = "그룹 이름을 적어 주세요."; return; }
+    if (n === g && to === side) return $("#dlg").close();
+    const there = sideGroups(to).includes(n); if (!g && there) { err.textContent = "이미 있는 그룹이에요."; return; }
+    const m = g ? guestsOf(side).filter(x => gName(x) === g) : [], hide = new Set(settings().guestHide || []), R = m.map(x => [x.id, { group: n, side: to }]);
+    // 숨김 목록은 한 기록에 들어 있어서 빼기와 넣기를 한 번에 계산한다.
+    if (g && GGROUPS.includes(g)) hide.add(side + ":" + g); hide.delete(to + ":" + n);
+    if (g) R.push(...dropGroup(side, g).filter(x => x[0] !== "settings")); if (!there) R.push(...makeGroup(to, n).filter(x => x[0] !== "settings"));
+    if (JSON.stringify([...hide]) !== JSON.stringify(settings().guestHide || [])) R.push(["settings", { type: "settings", guestHide: [...hide] }]);
+    $("#dlg").close(); ui.side = to; many(R); toast("저장했어요.");
+  }
   if (e.target.id === "catform") { e.preventDefault(); const g = $("#cat-group").value, n = $("#cat-name").value.trim(); if (!n) return toast("분류 이름을 적어 주세요."); if (cats(g).includes(n)) return toast("이미 있는 분류예요."); $("#cat-name").value = ""; addCat(g, n); toast("분류를 추가했어요."); }
   if (e.target.id === "keyform") { e.preventDefault(); const k = ($("#key").value.match(/[a-f0-9]{40}/) || [])[0]; if (!k) { e.target.querySelector(".err").textContent = "링크 전체를 붙여 넣어 주세요."; return; } location.replace(location.pathname + "?k=" + k); }
 });
